@@ -148,6 +148,50 @@ OPENROUTER_API_KEY=your_openrouter_key
 
 ---
 
+## Runtime health probe (browser console)
+
+Every page load asks the backend how it is and prints the answer to the
+console — no curl, no key, no guessing a URL. Implemented in
+`src/lib/server-health.ts`, mounted once in `src/app/layout.tsx` as
+`<ServerHealthProbe />`, so it covers every route.
+
+```
+SOHAM backend DEGRADED HTTP 200 · 35 ms
+  SOHAM Backend 1.0.0 · production · up 3m 7s · 4/9 models · 8 ok · 17 degraded · 0 down · 35 ms
+  ┌─────────┬──────────────┬─────────────────┬────────────┐
+  │ (index) │ category     │ name            │ status     │
+  ├─────────┼──────────────┼─────────────────┼────────────┤
+  │ 0       │ 'providers'  │ 'groq'          │ 'ok'       │
+  │ 1       │ 'search'     │ 'jina'          │ 'degraded' │
+  …
+  probe: GET /api/soham/health — the proxy attaches SOHAM_API_KEY server-side; no key and no backend URL reach this browser
+[SOHAM] backend is degraded; chat and private features may not work. …
+```
+
+What it does and does not do:
+
+- It calls `/api/soham/health`, the same-origin proxy, which reaches the
+  backend's `GET /api/health` with `SOHAM_API_KEY` attached **server-side**. The
+  browser still holds no key and never learns the backend URL.
+- It prints a whitelist — status, server, version, environment, uptime, memory,
+  model counts, and a name+status table of providers/services. The backend's raw
+  report also names env vars, docs URLs and every endpoint; none of that is
+  printed, because console screenshots end up in issue reports.
+- It runs once per page load and never on client-side navigation alone, so a
+  visitor browsing the app gets one entry, not one per screen. `probeAndLogServerHealth` ignores a second
+  call inside `MIN_PROBE_GAP_MS`, so React StrictMode and fast reloads cannot
+  double-probe.
+- It never throws into the page. A backend that is asleep is a `console.warn`,
+  not an error boundary. `500 PROXY_NOT_CONFIGURED` is reported as
+  "backend not configured" with the variables to set.
+- The probe has its own rate-limit bucket in the proxy (`LIMITS.general`), so
+  page loads cannot eat the 30/min chat budget.
+
+The summary line is the fastest way to answer "is the backend up?" from a user's
+own browser. For the full report, curl the backend's `/api/health` with the key —
+`/api/health` on the Next app already does that check server-side and returns
+`degraded` without exposing the details.
+
 ## Troubleshooting
 
 ### Build Fails
