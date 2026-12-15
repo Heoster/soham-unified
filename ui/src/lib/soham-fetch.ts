@@ -231,11 +231,45 @@ export async function sohamFetch(
     response = await send(true);
   }
 
+  /*
+   * One retry for an identity *outage*, which is not a bad session.
+   *
+   * `503 IDENTITY_UNAVAILABLE` means the backend could not reach the identity
+   * provider to check a perfectly good token — a cold container whose signing-key
+   * fetch timed out is the usual cause. Reporting that as `401` is what made a
+   * healthy session look signed-out, so the status was split server-side; here,
+   * retrying after a beat is what the user would otherwise have to do by hand.
+   * Only that exact code is retried: a 503 from anything else is a real outage.
+   */
+  if (response.status === 503 && (await isIdentityOutage(response))) {
+    await new Promise(resolve => setTimeout(resolve, IDENTITY_RETRY_DELAY_MS));
+    response = await send(false);
+  }
+
   if (!response.ok) {
     throw await toApiError(response);
   }
 
   return response;
+}
+
+/** How long to wait before retrying a request the backend could not verify. */
+const IDENTITY_RETRY_DELAY_MS = 400;
+
+/**
+ * Whether a response says "identity could not be checked", rather than any
+ * other 503.
+ *
+ * The body is read through `clone()` so the original response is still intact
+ * for `toApiError` when it is not the code we retry.
+ */
+async function isIdentityOutage(response: Response): Promise<boolean> {
+  try {
+    const body: unknown = await response.clone().json();
+    return (body as {error?: unknown} | null)?.error === 'IDENTITY_UNAVAILABLE';
+  } catch {
+    return false;
+  }
 }
 
 /**
