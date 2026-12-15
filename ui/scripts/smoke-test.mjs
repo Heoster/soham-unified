@@ -103,6 +103,17 @@ await check('security headers on a page', async () => {
   if (!csp.includes('www.gstatic.com')) {
     throw new Error('CSP does not allow www.gstatic.com (FCM worker will fail)');
   }
+
+  /*
+   * Generated pictures are served from the generator's own host, not from us.
+   * When `img-src` does not list it, the policy silently blocks every image the
+   * app produces — the only symptom is a wall of console violations, which is
+   * how this was found.
+   */
+  const imgSrc = /img-src([^;]*)/.exec(csp)?.[1] ?? '';
+  if (!imgSrc.includes('image.pollinations.ai')) {
+    throw new Error('CSP img-src does not allow image.pollinations.ai (generated images will not render)');
+  }
   return 'CSP, nosniff, frame-options present';
 });
 

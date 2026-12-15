@@ -71,9 +71,21 @@ const SECURITY_HEADERS: Record<string, string> = {
     withVercelToolbar("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com"),
     // Fonts
     withVercelToolbar("font-src 'self' https://fonts.gstatic.com"),
-    // Images: self + data URIs + Supabase storage + Firebase + external CDNs
+    /*
+     * Images: self + data URIs + Supabase storage + Firebase + external CDNs +
+     * the image generator's own host.
+     *
+     * `image.pollinations.ai` is missing from this list and had to be added: the
+     * pipeline returns `https://image.pollinations.ai/prompt/...` for every
+     * generated picture (`ui/src/lib/soham-image-pipeline.ts` and the server's
+     * copy), so our own policy blocked every image we generated. The browser
+     * reports it as "Loading the image … violates the following Content Security
+     * Policy directive: img-src …" one line per image, which is what filled the
+     * console. The other providers (Cloudflare FLUX, HuggingFace) hand back
+     * base64 `data:` URLs, which the `data:` source already covers.
+     */
     withVercelToolbar(
-      "img-src 'self' data: blob: https://*.supabase.co https://*.googleapis.com https://*.googleusercontent.com https://soham-ai.vercel.app https://lh3.googleusercontent.com https://i.ytimg.com https://img.youtube.com https://pagead2.googlesyndication.com https://*.g.doubleclick.net"
+      "img-src 'self' data: blob: https://*.supabase.co https://*.googleapis.com https://*.googleusercontent.com https://soham-ai.vercel.app https://lh3.googleusercontent.com https://i.ytimg.com https://img.youtube.com https://image.pollinations.ai https://pagead2.googlesyndication.com https://*.g.doubleclick.net"
     ),
     // Media (audio/video)
     "media-src 'self' blob: data:",
