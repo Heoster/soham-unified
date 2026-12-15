@@ -1,11 +1,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# NOT EXECUTED IN THIS REPOSITORY.
-#
-# GitHub Actions only reads `.github/workflows/` at the root of the repository,
-# so this file stopped running when `server/` was unified into soham-unified.
-# The canonical, path-filtered definition is `/.github/workflows/server.yml` —
-# edit that one. This copy is kept so `server/` still carries its own CI if it
-# is ever split back out into a standalone repo; keep the two in sync.
+# GitHub Actions reads `.github/workflows/` at the repository root only. In the
+# unified soham-unified repository this directory lives at `server/`, so the
+# canonical, path-filtered definition there is `/.github/workflows/server.yml` —
+# edit that one and keep the two in sync. When this directory is itself the
+# repository root (the standalone SOHAM-backend repo), Actions runs this file.
 # ─────────────────────────────────────────────────────────────────────────────
 name: CI
 
