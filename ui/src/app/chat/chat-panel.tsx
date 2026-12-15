@@ -915,8 +915,19 @@ export function ChatPanel({
           updateMessage(chat.id, placeholderId, {content: typewriter.text});
           finalizeMessage(chat.id, placeholderId);
         } else {
+          /*
+           * Say what actually went wrong.
+           *
+           * A rejected identity (`401 INVALID_USER_TOKEN`) and a `403` used to
+           * both land on "something went wrong", which is why three 401s in a
+           * console looked like a mystery failure in the UI. `userMessageFor`
+           * turns the backend's code into the sentence the person can act on —
+           * "please sign in again", "that belongs to another account" — and
+           * keeps raw JSON and stack frames out of the transcript.
+           */
+          const {userMessageFor} = await import('@/lib/soham-fetch');
           updateMessage(chat.id, placeholderId, {
-            content: 'Sorry, something went wrong. Please try again.',
+            content: userMessageFor(err),
             failed: true,
           });
           finalizeMessage(chat.id, placeholderId);
@@ -1043,7 +1054,8 @@ export function ChatPanel({
       } catch (err) {
         typewriter.cancel();
         if ((err as Error)?.name !== 'AbortError') {
-          updateMessage(chat.id, messageId, {content: 'Regeneration failed. Please try again.'});
+          const {userMessageFor} = await import('@/lib/soham-fetch');
+          updateMessage(chat.id, messageId, {content: userMessageFor(err)});
           finalizeMessage(chat.id, messageId);
         }
       } finally {

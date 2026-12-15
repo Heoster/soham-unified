@@ -339,6 +339,60 @@ describe('sohamFetch — refresh and retry', () => {
   });
 });
 
+describe('sohamFetch — identity outage', () => {
+  /*
+   * `503 IDENTITY_UNAVAILABLE` is the backend saying "I could not reach the
+   * identity provider to check your token". A cold container whose signing-key
+   * fetch timed out does this, and it used to be reported as `401` — which made
+   * a healthy session look signed-out and produced a refresh-and-reject loop.
+   * The retry here is the difference between a blip the user never sees and a
+   * "please sign in again" that cannot help.
+   */
+  it('retries once when identity could not be checked', async () => {
+    fetchMock
+      .mockResolvedValueOnce(fail(503, { error: 'IDENTITY_UNAVAILABLE', retryable: true }))
+      .mockResolvedValueOnce(ok());
+
+    const response = await sohamFetch('/chat/stream', { method: 'POST' });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // The token was never the problem, so it must not be needlessly refreshed.
+    expect(h.state.issued).toEqual([false, false]);
+  });
+
+  it('gives up after one retry rather than looping on an outage', async () => {
+    fetchMock.mockResolvedValue(fail(503, { error: 'IDENTITY_UNAVAILABLE', retryable: true }));
+
+    await expect(sohamFetch('/chat')).rejects.toMatchObject({
+      status: 503,
+      code: 'IDENTITY_UNAVAILABLE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a 503 that is not an identity outage', async () => {
+    fetchMock.mockResolvedValue(fail(503, { error: 'SERVICE_UNAVAILABLE' }));
+
+    await expect(sohamFetch('/chat')).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('never asks an outage to sign in again', () => {
+    const outage = new SohamApiError(
+      503,
+      'IDENTITY_UNAVAILABLE',
+      'Sign-in could not be verified right now. Please retry — you do not need to sign in again.',
+    );
+
+    const message = userMessageFor(outage);
+
+    expect(message).toMatch(/retry/i);
+    // Not the 401 wording: there is nothing wrong with this session.
+    expect(message).not.toContain(defaultMessageFor(401));
+  });
+});
+
 describe('sohamFetch — errors', () => {
   it('surfaces the backend error code', async () => {
     fetchMock.mockResolvedValue(fail(403, { error: 'USER_ID_MISMATCH' }));
