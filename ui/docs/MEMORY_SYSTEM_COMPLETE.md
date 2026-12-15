@@ -89,12 +89,14 @@ await memoryService.extractAndStore({
 });
 ```
 
-### 3. Memory Extraction API (`/api/extract-memories`)
-REST endpoint for asynchronous memory extraction.
+### 3. Memory Extraction API (`POST /api/memory/extract`)
+REST endpoint for asynchronous memory extraction. The browser reaches it through
+the same-origin proxy (`/api/soham/memory/extract`) with `sohamFetch`, which
+attaches the signed-in user's ID token as `X-User-Token`.
 
 **Request:**
 ```json
-POST /api/extract-memories
+POST /api/memory/extract
 {
   "userMessage": "I'm working on a React project",
   "assistantResponse": "That's great! React is...",
@@ -102,14 +104,34 @@ POST /api/extract-memories
 }
 ```
 
+`assistantMessage` is accepted as an alias for `assistantResponse`. Both names
+work because the chat panel sent one while the route read the other, and every
+call answered `400 Missing required fields` — memory extraction never ran. A
+missing user message or reply still returns 400.
+
+`userId` is a *claim*: the route derives the owner from the verified token and
+returns `403 USER_ID_MISMATCH` if the two disagree, `401` if there is no token,
+and `503 IDENTITY_UNAVAILABLE` if the identity provider could not be reached
+(retry; the session is fine — see `server/docs/USER_DATA_ISOLATION.md`).
+
 **Response:**
 ```json
 {
   "success": true,
   "extracted": 2,
+  "memories": [
+    { "content": "working on a React project", "category": "context" },
+    { "content": "prefers TypeScript", "category": "preference" }
+  ],
   "message": "Extracted and stored 2 memories"
 }
 ```
+
+`extracted` is the count; `memories` is what was stored, with lower-cased
+categories. The browser mirrors `memories` into IndexedDB (offline memory), so
+the field is part of the contract — a count-only response leaves the local store
+empty. `ui/src/lib/memory-extract-client.ts` owns both halves of that contract and
+is unit-tested against it.
 
 ### 4. Integration in Chat Flow
 

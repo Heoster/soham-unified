@@ -832,12 +832,11 @@ export function ChatPanel({
         // Extract memories asynchronously — save to server AND local IDB
         /*
          * This goes to the backend through `sohamFetch`, not to the old
-         * `/api/extract-memories` route, for two reasons:
-         *
-         *   • that route required a field called `assistantResponse` while this
-         *     call sends `assistantMessage`, so it answered 400 on every reply
-         *     and memory extraction never ran;
-         *   • it forwarded no user token, which the backend now requires.
+         * `/api/extract-memories` route, which forwarded no user token and is
+         * gone. The request/response shapes live in `memory-extract-client.ts`
+         * because they are the part that drifted: the call used to send
+         * `assistantMessage` while the route read `assistantResponse`, and it
+         * answered 400 on every reply, so extraction never ran.
          *
          * `userId` is still sent because `/memory/extract` takes it in the body,
          * and the backend checks it against the token — sending it is a claim,
@@ -845,33 +844,26 @@ export function ChatPanel({
          */
         if (user.uid && finalContent) {
           const {sohamFetch: memoryFetch} = await import('@/lib/soham-fetch');
+          const {buildMemoryExtractPayload, readExtractedMemories} = await import(
+            '@/lib/memory-extract-client'
+          );
           memoryFetch('/memory/extract', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-              userMessage: messageContent,
-              assistantMessage: finalContent,
-              userId: user.uid,
-            }),
+            body: JSON.stringify(buildMemoryExtractPayload(messageContent, finalContent, user.uid)),
           })
-            .then(r => r.ok ? r.json() : null)
+            .then(r => r.json())
             .then(async (data) => {
-              // data?.memories is the array the server extracted, e.g. [{content, category}]
-              const extracted: Array<{content?: string; category?: string}> =
-                Array.isArray(data?.memories) ? data.memories : [];
+              const extracted = readExtractedMemories(data);
               if (extracted.length === 0 || !user?.uid) return;
               const { idbPutMemory } = await import('@/lib/indexed-db');
               const now = new Date().toISOString();
               for (const mem of extracted) {
-                const content = (mem.content ?? '').trim().slice(0, 120);
-                if (!content) continue;
-                const cat = (['preference','fact','context','skill'] as const)
-                  .find(c => c === mem.category) ?? 'fact';
                 await idbPutMemory({
                   id: crypto.randomUUID(),
                   userId: user.uid,
-                  content,
-                  category: cat,
+                  content: mem.content,
+                  category: mem.category,
                   source: 'ai',
                   enabled: true,
                   createdAt: now,
