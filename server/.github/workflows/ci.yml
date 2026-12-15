@@ -46,6 +46,12 @@ jobs:
       - name: Run token-detector and fallback checks
         run: npm run test:token-fallback
 
+      - name: Run agent planner/executor checks
+        run: npm run test:agent
+
+      - name: Run YouTube playback checks
+        run: npm run test:youtube
+
       - name: Run Pinecone and RAG checks (mocked)
         run: npm run test:pinecone
 
