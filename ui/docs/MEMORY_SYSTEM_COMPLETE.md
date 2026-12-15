@@ -114,6 +114,13 @@ returns `403 USER_ID_MISMATCH` if the two disagree, `401` if there is no token,
 and `503 IDENTITY_UNAVAILABLE` if the identity provider could not be reached
 (retry; the session is fine — see `server/docs/USER_DATA_ISOLATION.md`).
 
+Memory routes fail closed by design: if the sign-in cannot be verified there is
+no owner to write to, so nothing is extracted and nothing is guessed. Chat itself
+does not fail with them — a stateless chat turn is served anonymously and its
+reply is marked `degradedLayers: ['identity']`, which the message meta renders as
+"this answer skipped your saved memory and history". Signing in again clears it.
+See "Degrading instead of going dark" in `server/docs/USER_DATA_ISOLATION.md`.
+
 **Response:**
 ```json
 {
