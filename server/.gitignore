@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.local
+.vscode/
+*.log
+.arena/
+__pycache__/
+*.py[cod]

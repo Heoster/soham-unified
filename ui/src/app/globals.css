@@ -1,0 +1,874 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==========================================================================
+   Empty-chat greeting
+   Tailwind 3.3 has no `text-balance` / `text-pretty` (both arrived in 3.4), so
+   the classes were silently doing nothing. Written as real CSS instead of
+   bumping the framework for two properties.
+   ========================================================================== */
+
+@layer components {
+  /*
+   * Balances the greeting across its lines instead of filling each one and
+   * dropping a single word onto the last. A long display name is exactly the
+   * case that produces that orphan.
+   */
+  .greeting-heading {
+    text-wrap: balance;
+  }
+
+  /* Same idea for the paragraph, where it removes a lonely "documents." */
+  .greeting-sub {
+    text-wrap: pretty;
+  }
+
+  /* Both are progressive: older browsers ignore them and keep normal wrapping,
+     which is the layout that shipped before — not a broken one. */
+}
+
+/* ==========================================================================
+   Theme tokens
+   Every colour in the app comes from these HSL triplets (see
+   tailwind.config.ts), so components never hard-code light or dark values.
+   ========================================================================== */
+
+@layer base {
+  :root {
+    --font-manrope: "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-space-grotesk: "Trebuchet MS", "Aptos", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+    /*
+     * The greeting face.
+     *
+     * A geometric-humanist sans with real personality at large sizes, assembled
+     * from fonts that are already on the device. Deliberately no webfont: the
+     * greeting is the first text on the first screen, and a font request there
+     * either blocks the paint or swaps after it, so the one line the user is
+     * looking at is the one that moves. Segoe UI / SF / Inter are all present on
+     * the platforms that matter and all share the taller x-height this stack
+     * needs to read as friendly rather than corporate.
+     */
+    --font-display: "Segoe UI Variable Display", "Segoe UI", Inter, -apple-system, BlinkMacSystemFont,
+      ui-sans-serif, system-ui, sans-serif;
+    --background: 0 0% 100%;
+    --foreground: 222 47% 11%;
+  
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+  
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+  
+    --primary: 220 90% 56%;
+    --primary-foreground: 0 0% 100%;
+  
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
+  
+    --muted: 210 40% 96%;
+    --muted-foreground: 215 20% 40%;
+  
+    --accent: 210 100% 56%;
+    --accent-foreground: 0 0% 100%;
+  
+    --destructive: 0 85% 60%;
+    --destructive-foreground: 0 0% 100%;
+  
+    --info: 198 90% 48%;
+    --info-foreground: 0 0% 100%;
+
+    /* Design tokens for the chat surfaces (see B.2 of the UI spec).
+       Warm off-white rather than pure white; the accent stays indigo so the
+       light theme is not a generic blue. */
+    --surface: 45 20% 99%;
+    --surface-2: 45 16% 96%;
+    --accent-soft: 239 84% 96%;
+  
+    --border: 215 20% 65%;
+    --input: 215 20% 94%;
+    --ring: 215 100% 50%;
+  
+    --chart-1: 220 90% 56%;
+    --chart-2: 340 82% 52%;
+    --chart-3: 48 94% 66%;
+    --chart-4: 171 66% 44%;
+    --chart-5: 291 64% 42%;
+  
+    --sidebar-background: 210 40% 96%;
+    --sidebar-foreground: 222 47% 11%;
+    --sidebar-primary: 220 90% 56%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 210 100% 56%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 215 20% 80%;
+    --sidebar-ring: 220 90% 56%;
+  
+    --radius: 0.5rem;
+
+    /* Brand gradient stops used by .btn-gradient, .gradient-text and the
+       login glow. Light values match the colours these classes always had. */
+    --brand-violet: 262 83% 58%;
+    --text-gradient-from: 262 83% 58%;
+    --text-gradient-via: 189 94% 43%;
+    --text-gradient-to: 213 94% 68%;
+  }
+
+  /*
+   * Dark theme ("Midnight").
+   * A refresh of the original navy theme: the same navy background and blue
+   * primary, but cards, popovers, muted surfaces and borders now share the
+   * background's blue hue instead of switching to neutral greys, so the
+   * layers read as one palette:
+   *   background 10% → card/sidebar 14% → popover 15% → muted 17%
+   *   → secondary 20% → border 26% → input 29% (lightness)
+   * Text is a soft off-white instead of pure #fff, and muted text stays above
+   * a 4.5:1 contrast ratio on every surface.
+   */
+  .dark {
+    color-scheme: dark;
+
+    --background: 223 47% 10%;
+    --foreground: 213 31% 95%;
+
+    --card: 223 37% 14%;
+    --card-foreground: 213 31% 95%;
+
+    --popover: 223 35% 15%;
+    --popover-foreground: 213 31% 95%;
+
+    --primary: 217 91% 61%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 222 28% 20%;
+    --secondary-foreground: 213 31% 95%;
+
+    --muted: 222 30% 17%;
+    --muted-foreground: 216 20% 62%;
+
+    --accent: 214 92% 55%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --info: 199 89% 58%;
+    --info-foreground: 223 47% 10%;
+
+    /* Chat surfaces: a warm near-black stack (bg → surface → surface-2), so
+       cards separate from the page by value rather than by border weight. */
+    --surface: 228 20% 9%;
+    --surface-2: 228 17% 13%;
+    --accent-soft: 239 84% 67% / 0.14;
+
+    --border: 220 22% 26%;
+    --input: 220 21% 29%;
+    --ring: 217 91% 61%;
+
+    --chart-1: 217 91% 61%;
+    --chart-2: 340 82% 62%;
+    --chart-3: 45 93% 62%;
+    --chart-4: 168 64% 48%;
+    --chart-5: 280 70% 66%;
+
+    --sidebar-background: 223 37% 14%;
+    --sidebar-foreground: 213 31% 95%;
+    --sidebar-primary: 217 91% 61%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 214 92% 55%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 220 22% 24%;
+    --sidebar-ring: 217 91% 61%;
+
+    --brand-violet: 262 86% 64%;
+    --text-gradient-from: 255 92% 76%;
+    --text-gradient-via: 188 86% 53%;
+    --text-gradient-to: 212 96% 78%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  /* B.11: every interactive element gets the same visible focus ring. Tailwind
+     utilities set these per-component in places; this is the floor so nothing
+     is ever keyboard-unreachable. */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-manrope);
+  }
+}
+
+.dark ::selection {
+  background-color: hsl(var(--primary) / 0.35);
+  color: hsl(var(--foreground));
+}
+
+/* Responsive base font-size for better typography on mobile */
+html {
+  font-size: clamp(14px, 1.8vw, 16px);
+}
+
+/* Slight global transitions for interactive polish */
+* {
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+/* ==========================================================================
+   Page transitions
+   ========================================================================== */
+
+/*
+ * Page transition — opacity only, deliberately.
+ *
+ * A `transform`, `filter`, or `will-change: transform` on this wrapper makes it
+ * the containing block for every `position: fixed` descendant. The wrapper sits
+ * above the whole app, so that silently broke every full-screen overlay:
+ * lightboxes, the code preview, and the image/audio modals all positioned
+ * themselves against an inset:-like box instead of the viewport, and their
+ * backdrops covered only part of the screen. The modals are portalled to <body>
+ * now, but keep this animation transform-free so non-portalled overlays stay
+ * correct too.
+ */
+.page-transition {
+  animation: pageIn 360ms cubic-bezier(.2,.9,.25,1) both;
+}
+
+@keyframes pageIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ==========================================================================
+   Brand gradients
+   ========================================================================== */
+
+.gradient-text {
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    hsl(var(--text-gradient-from)),
+    hsl(var(--text-gradient-via)),
+    hsl(var(--text-gradient-to))
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.btn-gradient {
+  background-image: linear-gradient(90deg, hsl(var(--primary)), hsl(var(--brand-violet)));
+  color: hsl(var(--primary-foreground));
+  border: none;
+  box-shadow: 0 6px 18px hsl(var(--brand-violet) / 0.18);
+}
+
+.btn-gradient:hover {
+  filter: brightness(1.08);
+}
+
+/* ── The brand mark, drawn ─────────────────────────────────────────────────
+   The logo is four stroked arcs. Animating stroke-dashoffset traces them in
+   sequence, which reads as the mark being drawn rather than faded in.
+   `pathLength="1"` normalises every arc to one unit, so one dash offset works
+   for all of them regardless of real length. */
+
+.soham-mark-arc {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: soham-draw 620ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+}
+
+@keyframes soham-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Entrance for the sign-in card and its rows: rise and settle. */
+.auth-rise {
+  animation: auth-rise 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes auth-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* The panel behind the form: slower and further, so the two do not compete. */
+.auth-rise-lg {
+  animation: auth-rise-lg 720ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes auth-rise-lg {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Mode switch: a short fade as the card re-settles. Keyed on authMode in the
+   page, so it replays on every switch rather than only on first mount. */
+.auth-swap {
+  animation: auth-swap 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes auth-swap {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Soft animated glow on the login page */
+.infinity-animation {
+  width: 200px;
+  height: 100px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    hsl(var(--brand-violet) / 0.4) 25%,
+    hsl(var(--primary) / 0.4) 50%,
+    hsl(var(--brand-violet) / 0.4) 75%,
+    transparent 100%
+  );
+  border-radius: 50%;
+  filter: blur(40px);
+  animation: infinityFlow 4s ease-in-out infinite;
+  box-shadow: 0 0 40px hsl(var(--brand-violet) / 0.2), inset 0 0 40px hsl(var(--primary) / 0.1);
+}
+
+@keyframes infinityFlow {
+  0% {
+    transform: translateX(-40px) scaleX(0.8) scaleY(1);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translateX(20px) scaleX(1.2) scaleY(0.9);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateX(-40px) scaleX(0.8) scaleY(1);
+    opacity: 0.3;
+  }
+}
+
+/* ==========================================================================
+   Chat
+   ========================================================================== */
+
+/* ── The chat screen fills the viewport ──
+   dvh follows a phone's collapsing address bar, so the message box stays on
+   screen when the toolbar hides. Browsers without dvh (Safari < 15.4, Chrome
+   < 108) get plain vh from the declaration before it; svh is the middle
+   ground where only svh exists. Never put only dvh on an element that has no
+   other height — it would collapse to zero. */
+.chat-viewport {
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  /* SidebarInset ships min-h-svh; without this reset a fixed height plus that
+     minimum would overflow and give the chat a second scrollbar. */
+  min-height: 0;
+}
+
+/* ==========================================================================
+   Chat measure
+   The conversation column and the composer share one width, so the input bar
+   sits exactly under the messages rather than drifting against its own margin.
+
+   It was 760px — a comfortable book measure, but inside a sidebar-narrowed
+   laptop window it left a third of the chat area empty, and every bubble was
+   then capped again at 78% of THAT, so an answer occupied barely half the
+   screen with a wide dead margin on its right and the user's own line mirrored
+   on its left. The column is now wide enough to use the window, and the
+   bubbles fill it.
+
+   `--chat-measure` keeps the two in step: changing it here moves both.
+   ========================================================================== */
+
+:root {
+  --chat-measure: 78rem; /* 1248px */
+}
+
+.chat-measure {
+  margin-inline: auto;
+  width: 100%;
+  max-width: var(--chat-measure);
+}
+
+@media (max-width: 640px) {
+  /* Phones cannot afford the same gutter: 12px each side was eating 6% of a
+     360px screen before a single word was drawn. */
+  .chat-measure {
+    padding-inline: 0.5rem;
+  }
+}
+
+/* ==========================================================================
+   Composer dock
+   The input bar sits on a gradient that fades the scrolling conversation out
+   behind it, so the last line of an answer dissolves rather than being cut by
+   a hard border (B.1).
+   ========================================================================== */
+
+.composer-dock {
+  background: linear-gradient(
+    to bottom,
+    hsl(var(--background) / 0) 0%,
+    hsl(var(--background) / 0.85) 28%,
+    hsl(var(--background)) 60%
+  );
+}
+
+/* ==========================================================================
+   Chat widgets & streaming motion
+   The clock, timer and code widgets in a reply, the thinking indicator and
+   the cursor/dots that follow a streamed answer. Every animation here is
+   switched off under prefers-reduced-motion at the bottom of this block.
+   ========================================================================== */
+
+/* ── Digital clock ── */
+.clock-widget-glow {
+  animation: clock-glow 9s ease-in-out infinite;
+}
+
+.clock-widget-digits {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  text-shadow: 0 1px 18px hsl(var(--primary) / 0.18);
+}
+
+.clock-widget-colon {
+  animation: clock-colon 2s steps(1, end) infinite;
+}
+
+@keyframes clock-glow {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.65; }
+  50% { transform: translate3d(-12px, 10px, 0) scale(1.15); opacity: 1; }
+}
+
+@keyframes clock-colon {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+
+/* ── Timer ── */
+.timer-widget-done {
+  animation: timer-done 1.2s ease-in-out;
+}
+
+@keyframes timer-done {
+  0%, 100% { box-shadow: 0 0 0 0 hsl(var(--primary) / 0); }
+  40% { box-shadow: 0 0 0 6px hsl(var(--primary) / 0.12); }
+}
+
+/* ── Thinking indicator ──
+   The waiting text is a placeholder that swaps every few seconds. Each new
+   line fades in on its own (the component keys it on the text).
+
+   B.5 of the UI spec asks for a width-animated gradient on this line. That
+   motion is implemented, but the TEXT stays a neutral placeholder rather than
+   the server's stage names: reintroducing "Searching the web" here is exactly
+   what was asked to be removed earlier. The sweep is slow and low-contrast so
+   it reads as "working", not as a progress claim. */
+.thinking-placeholder-text {
+  animation: thinking-line-in 0.42s ease both;
+}
+
+.thinking-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--muted-foreground)) 0%,
+    hsl(var(--muted-foreground)) 35%,
+    hsl(var(--foreground)) 50%,
+    hsl(var(--muted-foreground)) 65%,
+    hsl(var(--muted-foreground)) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: thinking-sweep 2.8s ease-in-out infinite;
+}
+
+@keyframes thinking-sweep {
+  0% { background-position: 150% 0; }
+  100% { background-position: -50% 0; }
+}
+
+.thinking-indicator-orb {
+  animation: thinking-orb 3s ease-in-out infinite;
+}
+
+.thinking-indicator-sub {
+  animation: thinking-fade 0.5s ease both;
+}
+
+@keyframes thinking-line-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes thinking-orb {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-2px) scale(1.04); }
+}
+
+@keyframes thinking-fade {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Three dots that bounce in sequence, like a chat app's "typing…". */
+.typing-dots .typing-dot {
+  width: 0.32rem;
+  height: 0.32rem;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+  animation: typing-dot 1.1s ease-in-out infinite;
+}
+
+.typing-dots .typing-dot:nth-child(2) { animation-delay: 0.16s; }
+.typing-dots .typing-dot:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes typing-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+
+/* The last paragraph of a streaming answer gets a blinking caret, so the
+   reply looks like it is being typed even between token batches. */
+.streaming-caret > :is(p, li, h1, h2, h3, h4, h5, h6, td):last-child::after,
+.streaming-caret > div:last-child > :is(p, li, h1, h2, h3, h4, h5, h6, td):last-child::after {
+  content: '';
+  display: inline-block;
+  width: 0.45em;
+  height: 1.02em;
+  margin-left: 3px;
+  translate: 0 0.14em;
+  border-radius: 2px;
+  background: hsl(var(--primary));
+  animation: stream-caret 1s steps(1, end) infinite;
+}
+
+/* Cursor that rides at the end of a streaming answer. */
+.stream-caret {
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 2px;
+  translate: 0 0.16em;
+  border-radius: 2px;
+  background: hsl(var(--primary));
+  animation: stream-caret 1s steps(1, end) infinite;
+}
+
+@keyframes stream-caret {
+  0%, 45% { opacity: 1; }
+  50%, 100% { opacity: 0.15; }
+}
+
+/* The status pill above the input while a request is in flight. */
+.stream-status-current {
+  animation: stream-pill 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes stream-pill {
+  from { opacity: 0; transform: translateY(3px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Chips under the message box while a code answer is being compiled. */
+.build-chip {
+  animation: build-chip-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes build-chip-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── Video card ── */
+/* The poster area while the video search runs: a slow sweep, not a spinner in
+   the middle of nowhere, so the card looks like it is loading content. */
+.video-card-skeleton {
+  background: linear-gradient(
+    100deg,
+    hsl(var(--muted) / 0.35) 20%,
+    hsl(var(--primary) / 0.12) 40%,
+    hsl(var(--muted) / 0.35) 60%
+  );
+  background-size: 220% 100%;
+  animation: video-skeleton 1.6s ease-in-out infinite;
+}
+
+@keyframes video-skeleton {
+  0% { background-position: 140% 0; }
+  100% { background-position: -40% 0; }
+}
+
+.video-card {
+  animation: widget-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* A new widget should feel like it slid in with the answer. */
+.message-widgets > * {
+  animation: widget-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes widget-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.995); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clock-widget-glow,
+  .clock-widget-colon,
+  .thinking-shimmer {
+    animation: none !important;
+    /* Without the sweep the clipped text would be invisible, so un-clip it. */
+    background: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: inherit;
+  }
+
+  .thinking-placeholder-text,
+  .thinking-indicator-orb,
+  .thinking-indicator-sub,
+  .typing-dots .typing-dot,
+  .stream-caret,
+  .streaming-caret > :is(p, li, h1, h2, h3, h4, h5, h6, td):last-child::after,
+  .streaming-caret > div:last-child > :is(p, li, h1, h2, h3, h4, h5, h6, td):last-child::after,
+  .stream-status-current,
+  .video-card-skeleton,
+  .video-card,
+  .build-chip,
+  .message-widgets > *,
+  .timer-widget-done,
+  .chart-widget-bar,
+  .chart-widget-line {
+    animation: none !important;
+  }
+}
+
+/* The oneDark syntax theme paints a grey background on the inner <code>. On the
+   dark theme that shows as patchy strips behind each line, so let the themed
+   code block show through (the inline style needs !important to override). */
+.dark .soham-code-block > code {
+  background: transparent !important;
+}
+
+/* Custom scrollbar for the message list */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.2);
+  border-radius: 10px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.4);
+}
+
+/*
+ * Hides the scrollbar on a sideways-scrolling topic row.
+ *
+ * Used by the landing page's prompt topics, which scroll on phones. It is NOT
+ * used on the empty chat screen any more: that row was centred while it
+ * overflowed, so the hidden overflow was unreachable rather than merely
+ * unmarked, and "Study" — the leftmost tab — was clipped. It wraps now.
+ *
+ * The rule stays because hiding the bar is only wrong when the overflow cannot
+ * be reached. A left-aligned row can always be scrolled to its end.
+ */
+.chat-suggestion-tabs {
+  scrollbar-width: none;
+}
+
+.chat-suggestion-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* Maths in replies (KaTeX). A long display formula scrolls sideways inside
+   its own box instead of widening the message on phones. */
+.katex-display {
+  margin: 0.75em 0;
+  padding: 0.25em 0.125em;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.katex-display::-webkit-scrollbar {
+  height: 4px;
+}
+
+.katex-display::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.3);
+  border-radius: 4px;
+}
+
+/* A formula KaTeX can't read shows its source as plain code-style text. */
+.katex-error {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   Landing page motion
+   ========================================================================== */
+
+/* Content fades in the first time it scrolls into view (see Reveal). */
+.landing-reveal[data-reveal='hidden'] {
+  opacity: 0;
+  transform: translate3d(0, 1.5rem, 0);
+}
+
+.landing-reveal[data-reveal='shown'] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.7s ease,
+    transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Hero example chat: each step appears at its own delay (set inline). */
+.landing-demo [data-demo] {
+  animation: landing-demo-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Status pills show for their duration, then fade out again. */
+.landing-demo [data-demo='status'] {
+  animation-name: landing-demo-flash;
+  animation-timing-function: ease;
+}
+
+.landing-demo[data-paused] [data-demo] {
+  animation-play-state: paused;
+}
+
+@keyframes landing-demo-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes landing-demo-flash {
+  0% {
+    opacity: 0;
+    transform: translateY(0.25rem);
+  }
+  12%,
+  88% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-demo [data-demo] {
+    animation: none;
+  }
+
+  .landing-demo [data-demo='status'] {
+    display: none;
+  }
+}
+
+@media print {
+  .landing-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   Mobile and accessibility
+   ========================================================================== */
+
+@media (max-width: 768px) {
+  body {
+    font-size: 14px;
+  }
+
+  /* Touch-friendly tap targets */
+  button, a {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  input, textarea {
+    font-size: 16px; /* Prevents zoom on iOS */
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-transition {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* Not `animation: none` on the arcs — the dash offset stays at 1 and the
+     mark would render blank. Draw them instantly instead. */
+  .soham-mark-arc {
+    animation: none !important;
+    stroke-dashoffset: 0;
+  }
+
+  .auth-rise,
+  .auth-rise-lg,
+  .auth-swap {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+
+  .infinity-animation {
+    animation: none;
+    opacity: 0.4;
+  }
+}

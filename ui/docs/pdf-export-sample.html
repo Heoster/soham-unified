@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>soham-2026-11-18-solving-x-5x-6</title>
+<style>
+  @page {
+    size: A4;
+    margin: 18mm 16mm 16mm;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  body {
+    margin: 0;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.62;
+    color: #16181d;
+    background: #fff;
+  }
+
+  /* ── Masthead ─────────────────────────────────────────── */
+  .masthead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16pt;
+    padding-bottom: 12pt;
+    border-bottom: 2.5pt solid #16181d;
+  }
+  .brand { display: flex; align-items: center; gap: 9pt; }
+  .brand-text { display: flex; flex-direction: column; }
+  .brand-name {
+    font-size: 17pt;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    line-height: 1;
+    color: #16181d;
+  }
+  .brand-tagline {
+    margin-top: 3pt;
+    font-size: 7.2pt;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: #6b7280;
+  }
+  .masthead-right { text-align: right; }
+  .doc-kind {
+    font-size: 7.2pt;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: #6b7280;
+  }
+  .doc-subject {
+    margin-top: 3pt;
+    font-size: 10pt;
+    font-weight: 600;
+    color: #16181d;
+    max-width: 68mm;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ── Metadata ─────────────────────────────────────────── */
+  table.meta {
+    width: 100%;
+    margin: 14pt 0 4pt;
+    border-collapse: collapse;
+    font-size: 8.6pt;
+    background: #f7f8fa;
+    border: 0.5pt solid #e3e5ea;
+    border-radius: 3pt;
+  }
+  table.meta th, table.meta td {
+    padding: 4.6pt 8pt;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 0.5pt solid #e9ebef;
+  }
+  table.meta tr:last-child th, table.meta tr:last-child td { border-bottom: none; }
+  table.meta th {
+    width: 30mm;
+    font-weight: 600;
+    color: #4b5563;
+    letter-spacing: 0.02em;
+  }
+  table.meta td { color: #16181d; }
+
+  /* ── Body ─────────────────────────────────────────────── */
+  .content { margin-top: 16pt; }
+
+  .content h1, .content h2, .content h3, .content h4, .content h5 {
+    margin: 16pt 0 6pt;
+    line-height: 1.25;
+    color: #16181d;
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+  .content h1 { font-size: 16pt; font-weight: 700; }
+  .content h2 { font-size: 13.2pt; font-weight: 700; }
+  .content h3 { font-size: 11.4pt; font-weight: 700; }
+  .content h4, .content h5 { font-size: 10.4pt; font-weight: 700; color: #374151; }
+
+  .content p { margin: 0 0 8pt; orphans: 3; widows: 3; }
+
+  .content ul, .content ol { margin: 0 0 9pt; padding-left: 16pt; }
+  .content li { margin-bottom: 3pt; }
+  .content li > ul, .content li > ol { margin-top: 3pt; margin-bottom: 0; }
+
+  .content strong { font-weight: 700; }
+  .content del { color: #6b7280; }
+
+  .content blockquote {
+    margin: 9pt 0;
+    padding: 7pt 10pt;
+    border-left: 2.5pt solid #d1d5db;
+    color: #374151;
+    background: #fafafa;
+    page-break-inside: avoid;
+  }
+  .content blockquote p:last-child { margin-bottom: 0; }
+
+  .content hr {
+    margin: 14pt 0;
+    border: none;
+    border-top: 0.5pt solid #e3e5ea;
+  }
+
+  /* Inline code */
+  .content code {
+    font-family: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 8.8pt;
+    padding: 1pt 3.5pt;
+    background: #f1f2f5;
+    border: 0.5pt solid #e3e5ea;
+    border-radius: 2pt;
+    color: #b02a5b;
+    word-break: break-word;
+  }
+
+  /* Fenced code — dark, but only as much as prints cleanly */
+  .code-block {
+    margin: 9pt 0 10pt;
+    border: 0.5pt solid #d8dbe1;
+    border-radius: 3pt;
+    overflow: hidden;
+    page-break-inside: avoid;
+  }
+  .code-lang {
+    display: block;
+    padding: 3pt 7pt;
+    background: #eceef2;
+    border-bottom: 0.5pt solid #d8dbe1;
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 7.2pt;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #4b5563;
+  }
+  .code-block pre {
+    margin: 0;
+    padding: 8pt 9pt;
+    background: #fbfbfc;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .code-block pre code {
+    padding: 0;
+    border: none;
+    background: none;
+    font-size: 8.6pt;
+    line-height: 1.5;
+    color: #16181d;
+  }
+
+  .content a { color: #1d4ed8; text-decoration: underline; text-underline-offset: 1.5pt; }
+
+  /* Tables, including GFM tables from replies */
+  .content table {
+    width: 100%;
+    margin: 9pt 0 11pt;
+    border-collapse: collapse;
+    font-size: 9pt;
+    page-break-inside: avoid;
+  }
+  .content th, .content td {
+    padding: 4.5pt 7pt;
+    text-align: left;
+    vertical-align: top;
+    border: 0.5pt solid #e3e5ea;
+  }
+  .content thead th {
+    background: #f2f3f6;
+    font-weight: 700;
+    color: #16181d;
+  }
+  .content tbody tr:nth-child(even) { background: #fafbfc; }
+
+  /* ── Sources ──────────────────────────────────────────── */
+  .sources {
+    margin-top: 18pt;
+    padding-top: 11pt;
+    border-top: 0.5pt solid #e3e5ea;
+  }
+  .sources-title {
+    margin: 0;
+    font-size: 8.2pt;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: #4b5563;
+  }
+  .sources-note { margin: 5pt 0 8pt; font-size: 8.4pt; color: #6b7280; }
+  .sources ol { margin: 0; padding-left: 15pt; font-size: 9pt; }
+  .sources li { margin-bottom: 5pt; word-break: break-word; }
+  .sources a { color: #1d4ed8; text-decoration: none; }
+  .source-url {
+    display: block;
+    margin-top: 1pt;
+    font-size: 8pt;
+    color: #9ca3af;
+  }
+
+  /* ── Footer ───────────────────────────────────────────── */
+  .colophon {
+    margin-top: 20pt;
+    padding-top: 9pt;
+    border-top: 0.5pt solid #e3e5ea;
+    display: flex;
+    justify-content: space-between;
+    gap: 10pt;
+    font-size: 7.8pt;
+    color: #6b7280;
+  }
+  .colophon a { color: #6b7280; text-decoration: none; }
+
+  @media print {
+    .content a, .sources a { color: #1d4ed8; }
+    /* Keep a cited link readable on paper, where hrefs are invisible. */
+    .sources a::after { content: " (" attr(href) ")"; font-size: 7pt; color: #9ca3af; }
+    .sources a { color: #374151; }
+  }
+</style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 1024 1024" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="pdf-orange" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF7A00"/><stop offset="100%" stop-color="#FF9A2B"/>
+    </linearGradient>
+    <linearGradient id="pdf-green" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#A8E400"/><stop offset="100%" stop-color="#C7F123"/>
+    </linearGradient>
+    <linearGradient id="pdf-blue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#75C6DD"/><stop offset="100%" stop-color="#9ADAEA"/>
+    </linearGradient>
+    <clipPath id="pdf-right"><rect x="512" y="0" width="512" height="1024"/></clipPath>
+  </defs>
+  <g fill="none" stroke-width="112" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 255 170 C 445 185 660 325 830 650" stroke="url(#pdf-orange)"/>
+    <path d="M 235 800 C 210 555 305 380 420 255" stroke="url(#pdf-green)"/>
+    <path d="M 260 640 C 470 725 700 760 880 595" stroke="url(#pdf-blue)"/>
+    <path d="M 255 170 C 445 185 660 325 830 650" stroke="url(#pdf-orange)" clip-path="url(#pdf-right)"/>
+  </g>
+</svg>
+      <div class="brand-text">
+        <span class="brand-name">SOHAM</span>
+        <span class="brand-tagline">Self Organising Hyper Adaptive Machine</span>
+      </div>
+    </div>
+    <div class="masthead-right">
+      <div class="doc-kind">Exported reply</div>
+      <div class="doc-subject">18 November 2026 at 12:12</div>
+    </div>
+  </header>
+
+  <table class="meta">
+  <tr><th scope="row">Generated</th><td>18 November 2026 at 12:12 IST</td></tr>
+  <tr><th scope="row">Model</th><td>Gemini 3.6 Flash</td></tr>
+  <tr><th scope="row">Routing</th><td>Auto — chosen by SOHAM</td></tr>
+  <tr><th scope="row">Category</th><td>general</td></tr>
+  <tr><th scope="row">Tools used</th><td>web_search, wikipedia</td></tr>
+  <tr><th scope="row">Response time</th><td>4120ms</td></tr>
+</table>
+
+  <div class="content">
+    <h2>Solving x² + 5x − 6 = 0</h2>
+<p>The quadratic factors neatly. <strong>Two real roots.</strong></p>
+<ol><li>Find two numbers that multiply to -6 and add to 5.</li><li>They are <strong>6</strong> and <strong>-1</strong>.</li></ol>
+<table class="md-table">
+<thead><tr><th>Step</th><th>Expression</th></tr></thead>
+<tbody><tr><td>Start</td><td>x² + 5x − 6 = 0</td></tr><tr><td>Factor</td><td>(x + 6)(x − 1) = 0</td></tr><tr><td>Roots</td><td>x = −6, x = 1</td></tr></tbody>
+</table>
+<p>Inline type with <code>Array&lt;T&gt;</code>:</p>
+<div class="code-block"><span class="code-lang">ts</span><pre><code>function roots(a: number, b: number) {
+  return [(-b + Math.sqrt(b*b - 4*a)) / (2*a)];
+}</code></pre></div>
+<blockquote>A negative discriminant means no real roots.</blockquote>
+<p>See <a href="https://en.wikipedia.org/wiki/Quadratic_formula">the quadratic formula</a> for the general case.</p>
+  </div>
+
+  <section class="sources">
+  <h2 class="sources-title">Sources</h2>
+  <p class="sources-note">This answer drew on the pages below. They are listed as they were cited; SOHAM does not control their content.</p>
+  <ol>
+    <li><a href="https://en.wikipedia.org/wiki/Quadratic_formula">Quadratic formula — Wikipedia</a><span class="source-url">en.wikipedia.org/wiki/Quadratic_formula</span></li>
+    <li><a href="https://www.khanacademy.org/math/algebra/quadratics">Solving quadratics by factoring</a><span class="source-url">www.khanacademy.org/math/algebra/quadratics</span></li>
+  </ol>
+</section>
+
+  <footer class="colophon">
+    <span>Generated with SOHAM by CODEEX-AI</span>
+    <a href="https://soham-ai.vercel.app">soham-ai.vercel.app</a>
+  </footer>
+</body>
+</html>

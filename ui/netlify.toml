@@ -1,0 +1,90 @@
+# Netlify Configuration for SOHAM
+# Production-ready settings for Next.js PWA deployment
+
+[build]
+  command = "npm run build"
+  # Do NOT set publish directory when using @netlify/plugin-nextjs
+  # The plugin handles deployment automatically
+
+# Function configuration
+[functions]
+  # Increase timeout for TTS endpoint (default is 10s, max is 26s for Pro)
+  # This allows TTS to try multiple endpoints before timing out
+  node_bundler = "esbuild"
+
+# Use the official Netlify Next.js plugin
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+# Environment variables for build
+[build.environment]
+  # Node 26 became Active LTS on 2026-10-28 (supported to 2029-04); 22 is in
+  # maintenance and reaches end of life on 2027-04-30. Kept in step with
+  # engines.node in package.json — a hosting target that runs a different major
+  # from the one the build was tested on is how "works in CI" turns into a
+  # production surprise.
+  NODE_VERSION = "26"
+  # SOHAM's clock is IST (UTC+05:30) in the app itself, via an explicit
+  # timeZone in src/lib/soham-time.ts — no process timezone needed. This entry
+  # only makes the build log timestamps read IST for whoever reads them.
+  TZ = "Asia/Kolkata"
+  NPM_FLAGS = "--legacy-peer-deps"
+  NEXT_TELEMETRY_DISABLED = "1"
+  SKIP_ENV_VALIDATION = "true"
+  # Disable secret scanning for public Next.js environment variables
+  # These NEXT_PUBLIC_* variables are intentionally public and safe
+  SECRETS_SCAN_ENABLED = "false"
+  # Force fresh build - disable all caching
+  NETLIFY_USE_YARN = "false"
+  NETLIFY_USE_PNPM = "false"
+
+# Headers for PWA and security
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    X-XSS-Protection = "1; mode=block"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(self), geolocation=()"
+
+# Service Worker headers
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+    Content-Type = "application/javascript"
+
+# Manifest headers
+[[headers]]
+  for = "/manifest.json"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+    Content-Type = "application/manifest+json"
+
+# Static assets caching
+[[headers]]
+  for = "/icons/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/_next/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Redirects for SPA routing
+[[redirects]]
+  from = "/offline"
+  to = "/offline.html"
+  status = 200
+
+# API routes should not be cached
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    Cache-Control = "no-store, no-cache, must-revalidate"
+    Access-Control-Allow-Origin = "*"
+    Access-Control-Allow-Methods = "GET, POST, PUT, DELETE, OPTIONS"
+    Access-Control-Allow-Headers = "Content-Type, Authorization"
+

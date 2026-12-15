@@ -1,0 +1,19 @@
+# Settings to manage and configure a Firebase App Hosting backend.
+# https://firebase.google.com/docs/app-hosting/configure
+
+runConfig:
+  # Increase this value if you'd like to automatically spin up
+  # more instances in response to increased traffic.
+  maxInstances: 1
+
+env:
+  # Optional. SOHAM's clock is IST (UTC+05:30, no daylight saving) in the app
+  # itself — src/lib/soham-time.ts formats with an explicit timeZone, so every
+  # screen shows IST whatever the server's own timezone is. This only makes
+  # runtime log timestamps read IST. Firebase App Hosting accepts TZ here;
+  # Vercel does not (it reserves the name), which is why vercel.json has none.
+  - variable: TZ
+    value: Asia/Kolkata
+    availability:
+      - BUILD
+      - RUNTIME

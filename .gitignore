@@ -1,0 +1,14 @@
+# Local agent/workflow artifacts
+.agents/
+.playwright-mcp/
+.worktrees/
+
+# Logs
+*.log
+
+# Inner repo backups (original server/ and ui/ git dirs, moved aside for the unified repo)
+.git.repo-backup/
+
+# OS cruft
+Thumbs.db
+.DS_Store

@@ -1,0 +1,921 @@
+From 243e42287e13527463e7f2a7d8f0126f6c38f34a Mon Sep 17 00:00:00 2001
+From: harsh <90freeplay98@gmail.com>
+Date: Sat, 21 Nov 2026 09:14:57 +0000
+Subject: [PATCH] Stop a per-model 429 from collapsing the whole fallback chain
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Production log:
+
+  [Stream] Attempting Gemini 3.6 Flash (gemini-3.6-flash)...
+  [Stream] Failed with Gemini 3.6 Flash: provider stalled before the first
+           token (20s)
+  Fatal: Request timeout — attempted groq/openai/gpt-oss-20b: 429
+         TPM Limit 8000, Used 3223, Requested 5591
+
+Two independent bugs, both reproduced by a failing test before any fix.
+
+── 1. A 429 benched the entire provider ──
+
+recordProviderFailure() put all of Groq on a 30s cooldown when ONE Groq model
+returned 429. But a Groq 429 is scoped to a single model's token bucket:
+
+  Rate limit reached for model `openai/gpt-oss-20b` ... on tokens per minute
+  (TPM): Limit 8000, Used 3223, Requested 5591
+
+qwen/qwen3.8-27b and openai/gpt-oss-120b each have their own bucket and had
+headroom. They were skipped anyway. When both Google models also stalled, the
+chain had nothing left and the request died.
+
+Now failures are classified by SCOPE:
+
+  RATE_LIMIT     → that model only; provider stays available
+  AUTH_ERROR     → provider (one bad key breaks every model on it)
+  NETWORK_ERROR  → provider (the path or the service is failing)
+  stall / empty  → provider (accepted the request, then hung)
+
+── 2. The 120B model was classified as the cheapest ──
+
+costTier() used mid.includes('20b'). "openai/gpt-oss-120b" CONTAINS the
+substring "20b", so the 120B model scored tier 0 — the cheapest — and the
+cost-ordered chain sent routine traffic to the most expensive model in the
+catalogue first. That is the exact opposite of what the function exists for.
+
+Now matched on a numeric boundary:  /(\d+)b\b/ → ≤20 : 0, ≤27 : 1, ≤120 : 2.
+
+  before  gpt-oss-20b (0) → gpt-oss-120b (0) → qwen-27b (1)
+  after   gpt-oss-20b (0) → qwen-27b   (1) → gpt-oss-120b (2)
+
+── 3. Quota ledger (new) ──
+
+routing/quota-ledger.ts learns each model's real limits from the provider
+instead of guessing:
+
+  • parses Limit / Used / Requested / "try again in 6.105s" out of a 429 body
+  • cools down for the provider's own retry-after, not a flat 30s
+  • the provider's "Used" figure is adopted as a FLOOR, not added again —
+    treating it as additive double-counted every 429 (used=7223 for a
+    4000-token spend)
+  • headroomScore() feeds a bounded (≤0.15) tie-break in chain ordering, so a
+    model with spare quota floats above one the provider just throttled. It
+    cannot make an expensive model outrank a cheap one with room.
+
+All models here are free-tier, so "cost" is quota. Spreading load across the
+models that still have headroom is what keeps the free tiers alive; Cloudflare
+stays last because Workers AI shares billable account quota.
+
+── Tests ──
+
+  npm run test:cost      25 assertions — the 120b/20b bug, 429 parsing,
+                         per-model isolation, headroom maths, ordering
+  npm run test:fallback   6 assertions — the reported failure end to end,
+                         plus a proof that a real auth failure still benches
+                         the provider
+
+Both stub the adapters, so they open no sockets. Existing suites still pass:
+test:auto-router, test:intent (19/20), test:sanitizer. tsc --noEmit clean,
+tsc build clean, server boots and fails honestly with no providers configured.
+
+── Known limit ──
+
+The ledger is in-process. On N replicas each learns independently. That is
+acceptable for narrowing choice — the provider remains the authority and a
+wrong guess costs one failed attempt — but it is not a distributed rate
+limiter, and the comments say so rather than implying otherwise.
+---
+ package.json                       |   4 +-
+ routing/quota-ledger.ts            | 237 +++++++++++++++++++++++++++++
+ routing/smart-fallback.ts          |  69 ++++++++-
+ routing/token-budget.ts            |  43 +++++-
+ scripts/test-cost-ordering.ts      | 163 ++++++++++++++++++++
+ scripts/test-fallback-isolation.ts | 186 ++++++++++++++++++++++
+ 6 files changed, 689 insertions(+), 13 deletions(-)
+ create mode 100644 routing/quota-ledger.ts
+ create mode 100644 scripts/test-cost-ordering.ts
+ create mode 100644 scripts/test-fallback-isolation.ts
+
+diff --git a/package.json b/package.json
+index 62805fa..bd339bb 100644
+--- a/package.json
++++ b/package.json
+@@ -17,7 +17,9 @@
+     "lint": "eslint . --ext .ts",
+     "health": "node dist/server.js --health",
+     "prod": "NODE_ENV=production node dist/server.js",
+-    "test:sanitizer": "node -r ts-node/register/transpile-only scripts/test-output-sanitizer.ts"
++    "test:sanitizer": "node -r ts-node/register/transpile-only scripts/test-output-sanitizer.ts",
++    "test:cost": "node -r ts-node/register/transpile-only scripts/test-cost-ordering.ts",
++    "test:fallback": "node -r ts-node/register/transpile-only scripts/test-fallback-isolation.ts"
+   },
+   "dependencies": {
+     "@types/cors": "^2.8.17",
+diff --git a/routing/quota-ledger.ts b/routing/quota-ledger.ts
+new file mode 100644
+index 0000000..af2ec6c
+--- /dev/null
++++ b/routing/quota-ledger.ts
+@@ -0,0 +1,237 @@
++/**
++ * Quota Ledger — per-model rate-limit state, learned from the providers themselves
++ * ══════════════════════════════════════════════════════════════════════════════
++ *
++ * WHY THIS EXISTS
++ * A 429 from Groq is scoped to ONE MODEL's token-per-minute bucket:
++ *
++ *   Rate limit reached for model `openai/gpt-oss-20b` in organization `org_x`
++ *   service tier `on_demand` on tokens per minute (TPM):
++ *   Limit 8000, Used 3223, Requested 5591. Please try again in 6.105s.
++ *
++ * `qwen/qwen3.8-27b` and `openai/gpt-oss-120b` have their own buckets with
++ * their own headroom and were not exhausted. Treating that 429 as a
++ * provider-wide outage is what collapsed the chain: the smart-fallback engine
++ * put all of Groq into a 30s cooldown, both Google models then stalled, and the
++ * request died with "exceeded maximum processing time".
++ *
++ * WHAT IT DOES
++ *   1. Parses the limit / used / requested / retry-after out of a 429 body
++ *      instead of guessing, so cooldowns match what the provider actually said.
++ *   2. Keeps a short-lived usage estimate per model, so the router can prefer a
++ *      model with headroom over one that is nearly spent — without ever
++ *      designing a request to fail.
++ *   3. Answers the only question the router needs: "can this model plausibly
++ *      serve this request right now?"
++ *
++ * COST
++ * Every model in this catalogue is a free-tier endpoint, so "cost" is not a
++ * dollar figure — it is quota. Spreading load across models with spare
++ * headroom is how the free tiers last. Cloudflare Workers AI is the exception:
++ * it shares account Neuron quota and can be billed, so it stays last.
++ *
++ * This is in-process state. It is deliberately cheap and approximate: it
++ * narrows the choice, and the provider remains the authority. A wrong guess
++ * costs one failed attempt, never a wrong answer.
++ */
++
++// ── Parsing ───────────────────────────────────────────────────────────────────
++
++export interface RateLimitHint {
++  /** Tokens per minute the provider allows for this model. */
++  limit?: number;
++  /** Tokens used in the current window, per the provider. */
++  used?: number;
++  /** Tokens this request asked for. */
++  requested?: number;
++  /** Provider's own "try again in N seconds", in ms. */
++  retryAfterMs?: number;
++}
++
++/**
++ * Pull quota numbers out of a provider error string.
++ *
++ * Groq and several OpenAI-compatible providers phrase it as
++ * "Limit 8000, Used 3223, Requested 5591 … try again in 6.105s".
++ * Anything that does not match simply yields an empty hint, and the caller
++ * falls back to a conservative default cooldown.
++ */
++export function parseRateLimitHint(raw: string): RateLimitHint {
++  const text = String(raw ?? '');
++  const hint: RateLimitHint = {};
++
++  const num = (re: RegExp): number | undefined => {
++    const m = re.exec(text);
++    if (!m) return undefined;
++    const n = Number(m[1]);
++    return Number.isFinite(n) && n >= 0 ? n : undefined;
++  };
++
++  // Assigned only when found. `hint.limit = undefined` would still create the
++  // property, so a caller checking `'limit' in hint` — or Object.keys — would
++  // see a key that carries nothing. An absent number stays absent.
++  const limit = num(/\bTPM\b[^0-9]{0,20}(\d+)/i) ?? num(/limit[^0-9]{0,12}(\d+)/i);
++  const used = num(/\bused[^0-9]{0,12}(\d+)/i);
++  const requested = num(/\brequested[^0-9]{0,12}(\d+)/i);
++  if (limit !== undefined) hint.limit = limit;
++  if (used !== undefined) hint.used = used;
++  if (requested !== undefined) hint.requested = requested;
++
++  // "try again in 6.105s" / "try again in 1m30s" / "retry after 12"
++  const retry = /(?:try again in|retry[- ]after)\s*(\d+(?:\.\d+)?)\s*(ms|s|m)?/i.exec(text);
++  if (retry) {
++    const value = Number(retry[1]);
++    const unit = (retry[2] ?? 's').toLowerCase();
++    const ms = unit === 'ms' ? value : unit === 'm' ? value * 60_000 : value * 1000;
++    if (Number.isFinite(ms) && ms > 0) hint.retryAfterMs = Math.min(ms, 5 * 60_000);
++  }
++
++  return hint;
++}
++
++// ── Ledger ────────────────────────────────────────────────────────────────────
++
++interface ModelQuota {
++  /** Epoch ms until which this model should not be called. */
++  blockedUntil: number;
++  /** Tokens per minute the provider reported for this model, if it ever has. */
++  tpmLimit?: number;
++  /** Rolling usage estimate (tokens) with timestamps, for headroom maths. */
++  usage: Array<{ at: number; tokens: number }>;
++}
++
++const WINDOW_MS = 60_000;
++const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 15_000;
++const MAX_HEADROOM_BONUS = 0.15;
++
++const ledger = new Map<string, ModelQuota>();
++
++function entry(modelId: string): ModelQuota {
++  let state = ledger.get(modelId);
++  if (!state) {
++    state = { blockedUntil: 0, usage: [] };
++    ledger.set(modelId, state);
++  }
++  return state;
++}
++
++/** Drop usage samples older than the rolling minute. */
++function prune(state: ModelQuota, now: number): void {
++  if (state.usage.length === 0) return;
++  state.usage = state.usage.filter(s => now - s.at < WINDOW_MS);
++}
++
++/**
++ * Record a 429 for one model.
++ *
++ * The cooldown comes from the provider's own retry-after when it gave one,
++ * because waiting less just burns another attempt and waiting longer wastes
++ * the remaining request budget.
++ */
++export function recordRateLimit(modelId: string, errorText: string, now = Date.now()): RateLimitHint {
++  const hint = parseRateLimitHint(errorText);
++  const state = entry(modelId);
++
++  if (hint.limit) state.tpmLimit = hint.limit;
++
++  // Prefer what the provider said. Otherwise back off briefly — a rate-limit
++  // window is usually seconds, not the minute the old provider-wide ban used.
++  const cooldown = hint.retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS;
++  // Never shorter than a second: an instant retry of the same model is waste.
++  state.blockedUntil = Math.max(state.blockedUntil, now + Math.max(1_000, cooldown));
++
++  // The provider's "used" figure is the total already spent in ITS window —
++  // not another increment. Treating it as additive double-counts every 429 and
++  // makes a model look exhausted when it has room ("used=7223" for a 4000-token
++  // spend). Record it as a floor on our own estimate instead.
++  if (typeof hint.used === 'number') {
++    prune(state, now);
++    const ours = state.usage.reduce((sum, sample) => sum + sample.tokens, 0);
++    if (hint.used > ours) {
++      state.usage.push({ at: now, tokens: hint.used - ours });
++    }
++  }
++
++  return hint;
++}
++
++/** Record an estimated token spend on a successful call. */
++export function recordUsage(modelId: string, tokens: number, now = Date.now()): void {
++  if (!Number.isFinite(tokens) || tokens <= 0) return;
++  const state = entry(modelId);
++  prune(state, now);
++  state.usage.push({ at: now, tokens });
++}
++
++/**
++ * True when a model is inside a cooldown it reported itself.
++ * Expired state is cleared on read so the map does not grow stale.
++ */
++export function isModelRateLimited(modelId: string, now = Date.now()): boolean {
++  const state = ledger.get(modelId);
++  if (!state) return false;
++  if (now >= state.blockedUntil) {
++    state.blockedUntil = 0;
++    return false;
++  }
++  return true;
++}
++
++/**
++ * Estimated tokens already spent against this model in the last minute.
++ * Used to rank models by remaining headroom.
++ */
++export function estimatedUsage(modelId: string, now = Date.now()): number {
++  const state = ledger.get(modelId);
++  if (!state) return 0;
++  prune(state, now);
++  return state.usage.reduce((sum, sample) => sum + sample.tokens, 0);
++}
++
++/**
++ * How attractive this model is right now, 0 (avoid) … 1 (plenty of room).
++ *
++ * This is the "shift the chain by what is actually available" signal. A model
++ * with unknown limits scores 0.5 — neither promoted nor penalised — because
++ * pretending to know its quota would be worse than admitting we do not.
++ */
++export function headroomScore(modelId: string, now = Date.now()): number {
++  if (isModelRateLimited(modelId, now)) return 0;
++
++  const state = ledger.get(modelId);
++  if (!state?.tpmLimit) return 0.5;
++
++  const used = estimatedUsage(modelId, now);
++  const remaining = Math.max(0, state.tpmLimit - used);
++  return Math.min(1, remaining / state.tpmLimit);
++}
++
++/**
++ * Small, bounded score bonus so models with headroom float above spent ones
++ * without ever outranking a cheaper model by a large margin.
++ */
++export function headroomBonus(modelId: string, now = Date.now()): number {
++  return headroomScore(modelId, now) * MAX_HEADROOM_BONUS;
++}
++
++/** Test and operational hook — wipes all learned quota state. */
++export function resetQuotaLedger(): void {
++  ledger.clear();
++}
++
++/** Snapshot for diagnostics. */
++export function quotaSnapshot(now = Date.now()): Array<{
++  modelId: string;
++  rateLimited: boolean;
++  tpmLimit?: number;
++  usedTokens: number;
++  headroom: number;
++}> {
++  return [...ledger.entries()].map(([modelId, state]) => ({
++    modelId,
++    rateLimited: isModelRateLimited(modelId, now),
++    tpmLimit: state.tpmLimit,
++    usedTokens: estimatedUsage(modelId, now),
++    headroom: headroomScore(modelId, now),
++  }));
++}
+diff --git a/routing/smart-fallback.ts b/routing/smart-fallback.ts
+index 6305676..aa95d99 100644
+--- a/routing/smart-fallback.ts
++++ b/routing/smart-fallback.ts
+@@ -9,6 +9,7 @@ import { AIServiceError, type ModelConfig, type ModelCategory, type ProviderType
+ import { getAdapter } from '../adapters';
+ import type { GenerateRequest, GenerateResponse } from '../adapters/types';
+ import { applyTokenBudget } from './token-budget';
++import { recordRateLimit, isModelRateLimited } from './quota-ledger';
+ 
+ // ── Circuit breaker ───────────────────────────────────────────────────────────
+ // Tracks consecutive failures per model. After CIRCUIT_THRESHOLD failures
+@@ -105,6 +106,19 @@ function recordSuccess(modelId: string): void {
+   if (state) { state.failures = []; state.openUntil = 0; }
+ }
+ 
++/**
++ * Clear circuit-breaker and provider-cooldown state.
++ *
++ * Test hook, and the honest admission that this state is in-process: on a
++ * multi-replica deployment each instance learns independently, so this is not
++ * a substitute for the provider's own limits — it only stops one instance from
++ * hammering a model it already knows is throttled.
++ */
++export function resetFallbackState(): void {
++  circuitBreakers.clear();
++  providerCooldowns.clear();
++}
++
+ function isProviderCoolingDown(provider: ProviderType): boolean {
+   const until = providerCooldowns.get(provider) ?? 0;
+   if (Date.now() >= until) {
+@@ -114,7 +128,23 @@ function isProviderCoolingDown(provider: ProviderType): boolean {
+   return true;
+ }
+ 
+-function recordProviderFailure(provider: ProviderType, error: unknown): void {
++/**
++ * Decide whether a failure is provider-wide or model-specific.
++ *
++ * This distinction is the whole bug that produced
++ *
++ *   Fatal: Request timeout — attempted groq/openai/gpt-oss-20b: 429 (TPM 8000)
++ *
++ * A 429 is scoped to ONE model's token bucket. Benching the entire provider
++ * for 30s meant qwen3.8-27b and gpt-oss-120b — which had headroom — were never
++ * tried, so a single throttled model could take the whole chain down.
++ *
++ *   RATE_LIMIT      → model only. Cool down that model, keep the provider.
++ *   NETWORK_ERROR   → provider. The network path or the service is failing.
++ *   AUTH_ERROR      → provider. One bad key breaks every model on it.
++ *   stall / empty   → provider. The service accepted the request and hung.
++ */
++function recordProviderFailure(provider: ProviderType, error: unknown, modelId?: string): void {
+   if (!(error instanceof AIServiceError)) {
+     const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+     if (/stalled|empty stream|empty completion/.test(message)) {
+@@ -124,11 +154,27 @@ function recordProviderFailure(provider: ProviderType, error: unknown): void {
+     }
+     return;
+   }
++
++  if (error.code === 'RATE_LIMIT') {
++    // Model-scoped. The ledger remembers the provider's own retry-after and TPM
++    // figures, so this model is avoided for as long as it actually said.
++    const detail = error.diagnostic || error.message;
++    if (modelId) recordRateLimit(modelId, detail);
++    console.log(
++      `[Fallback] ${modelId ?? provider} rate limited — cooling that model only, ` +
++      `provider ${provider} stays available`,
++    );
++    return;
++  }
++
+   if (error.code === 'AUTH_ERROR') {
+     // Bad credentials affect every model for this provider. Re-check during the
+     // registry's periodic refresh rather than sending a request per model.
+     getModelRegistry().markProviderUnavailable(provider);
+-  } else if (error.code === 'RATE_LIMIT' || error.code === 'NETWORK_ERROR') {
++    return;
++  }
++
++  if (error.code === 'NETWORK_ERROR') {
+     providerCooldowns.set(provider, Date.now() + PROVIDER_COOLDOWN_MS);
+   }
+ }
+@@ -422,6 +468,14 @@ export async function generateWithSmartFallback(
+       continue;
+     }
+ 
++    // Skip this model if IT reported a rate limit recently. Scoped per model on
++    // purpose: a 429 on gpt-oss-20b says nothing about qwen3.8-27b, which has
++    // its own token bucket.
++    if (isModelRateLimited(model.id)) {
++      console.log(`[Fallback] Skipping ${model.id} — model-level rate limit still cooling`);
++      continue;
++    }
++
+     try {
+       console.log(`Attempting generation with ${model.name} (${model.id})...`);
+       const response = await tryGenerateWithModel(model, request);
+@@ -432,7 +486,7 @@ export async function generateWithSmartFallback(
+       attempts.push({ modelId: model.id, error: errorMessage, timestamp: Date.now() });
+       console.error(`Failed to generate with ${model.name}:`, errorMessage);
+       recordFailure(model.id);
+-      recordProviderFailure(model.provider, error);
++      recordProviderFailure(model.provider, error, model.id);
+ 
+       if (isCriticalFailure(error) && i < maxModelsToTry - 1) {
+         fallbackTriggered = true;
+@@ -530,6 +584,13 @@ export async function* streamWithSmartFallback(
+       continue;
+     }
+ 
++    // Model-scoped rate limit (see quota-ledger): a throttled gpt-oss-20b must
++    // not stop qwen3.8-27b or gpt-oss-120b from serving this request.
++    if (isModelRateLimited(model.id)) {
++      console.log(`[Stream] Skipping ${model.id} — model-level rate limit still cooling`);
++      continue;
++    }
++
+     const adapter = getAdapter(model.provider);
+     let streamedTokens = 0;
+ 
+@@ -570,7 +631,7 @@ export async function* streamWithSmartFallback(
+       console.error(`[Stream] Failed with ${model.name} (${model.provider}/${model.modelId}):`, diagnostic);
+       failures.push(`${model.provider}/${model.modelId}: ${diagnostic}`);
+       recordFailure(model.id);
+-      recordProviderFailure(model.provider, error);
++      recordProviderFailure(model.provider, error, model.id);
+       // Once any token has been sent, switching providers would splice two answers
+       // together. Only retry failures that occur before output begins.
+       if (streamedTokens > 0) throw new Error(`Stream interrupted by ${model.provider}; retry the request.`);
+diff --git a/routing/token-budget.ts b/routing/token-budget.ts
+index 542784e..f1f2ac6 100644
+--- a/routing/token-budget.ts
++++ b/routing/token-budget.ts
+@@ -35,6 +35,7 @@
+  */
+ 
+ import { getModelRegistry } from './model-registry';
++import { headroomBonus } from './quota-ledger';
+ import type { ModelConfig } from './model-config';
+ 
+ // ─── Token estimation ─────────────────────────────────────────────────────────
+@@ -102,9 +103,17 @@ function costTier(model: ModelConfig): number {
+ 
+   if (model.provider === 'groq') {
+     // Smaller models first: 20b < qwen 27b < 120b
+-    if (mid.includes('20b'))  return 0;
+-    if (mid.includes('27b'))  return 1;
+-    if (mid.includes('120b')) return 2;
++    //
++    // MATCHED ON A BOUNDARY, NOT includes('20b'). "openai/gpt-oss-120b"
++    // CONTAINS the substring "20b", so the naive check classified the 120B
++    // model as the cheapest tier and the router sent routine traffic to the
++    // most expensive model in the catalogue first. That is the opposite of
++    // what this function exists to do.
++    const size = /(\d+)b\b/.exec(mid);
++    const params = size ? Number(size[1]) : NaN;
++    if (params <= 20)  return 0;
++    if (params <= 27)  return 1;
++    if (params <= 120) return 2;
+     return 1; // unknown groq model — treat as mid-tier
+   }
+   if (model.provider === 'google') {
+@@ -221,12 +230,30 @@ export function applyTokenBudget(
+     return { chain: modelChain, budget, dropped };
+   }
+ 
+-  // Sort: primary = bucket preference, secondary = cost tier (ascending)
++  // Sort by a single score: lower is better.
++  //
++  //   bucket preference  — how well the request size suits this model
++  //   + cost tier        — cheaper first
++  //   − headroom bonus   — a model with spare quota floats above one whose
++  //                        bucket the provider already told us is spent
++  //
++  // The headroom term is bounded (≤ 0.15) and is a tie-break, never a
++  // promotion: it can reorder models in the same or adjacent cost tier, but it
++  // cannot make an expensive model outrank a cheap one that has room. That
++  // keeps the ordering predictable while still shifting away from a model the
++  // provider just throttled.
+   capable.sort((a, b) => {
+-    const pa = bucketPreferenceScore(a.model, budget.bucket);
+-    const pb = bucketPreferenceScore(b.model, budget.bucket);
+-    if (pa !== pb) return pa - pb;
+-    return costTier(a.model) - costTier(b.model);
++    const scoreA =
++      bucketPreferenceScore(a.model, budget.bucket) * 2 +
++      costTier(a.model) -
++      headroomBonus(a.id);
++    const scoreB =
++      bucketPreferenceScore(b.model, budget.bucket) * 2 +
++      costTier(b.model) -
++      headroomBonus(b.id);
++    if (scoreA !== scoreB) return scoreA - scoreB;
++    // Stable, meaningful final tie-break: the operator's own priority.
++    return (b.model.priority ?? 50) - (a.model.priority ?? 50);
+   });
+ 
+   const chain = capable.map(c => c.id);
+diff --git a/scripts/test-cost-ordering.ts b/scripts/test-cost-ordering.ts
+new file mode 100644
+index 0000000..d4f5caa
+--- /dev/null
++++ b/scripts/test-cost-ordering.ts
+@@ -0,0 +1,163 @@
++/**
++ * Cost-ordering and quota-ledger tests
++ * ═════════════════════════════════════════════════════════════════════════════
++ * Every model in this catalogue is free-tier, so "cost" is quota: TPM budgets
++ * that the providers enforce per model. Sending routine traffic to the wrong
++ * end of the chain burns a small model's budget or spends a large model where a
++ * small one would do.
++ *
++ * These pin the two bugs that made ordering wrong:
++ *   1. "openai/gpt-oss-120b".includes('20b') is TRUE — the 120B model was
++ *      classified as the cheapest tier and tried first.
++ *   2. A per-model 429 benched the whole provider, collapsing the chain.
++ *
++ *   npm run test:cost
++ */
++
++import { applyTokenBudget, estimateTokens } from '../routing/token-budget';
++import {
++  parseRateLimitHint,
++  recordRateLimit,
++  isModelRateLimited,
++  recordUsage,
++  headroomScore,
++  resetQuotaLedger,
++  estimatedUsage,
++} from '../routing/quota-ledger';
++
++process.env.GROQ_API_KEY = 'gsk_test';
++process.env.GROQ_FREE_PLAN_ONLY = 'true';
++process.env.GOOGLE_API_KEY = 'AIza_test';
++
++let failures = 0;
++function check(name: string, ok: boolean, detail = '') {
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  ${detail}` : ''}`);
++  if (!ok) failures++;
++}
++
++const GROQ_429 =
++  'API error: 429 - {"error":{"message":"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 3223, Requested 5591. Please try again in 6.105s. Need more tokens?"}}';
++
++// ── 1. The 120b/20b substring bug ─────────────────────────────────────────────
++
++console.log('\n1. cost tier ordering');
++{
++  const { chain } = applyTokenBudget('hi', [], ['groq-gpt-oss-120b', 'groq-qwen3.8-27b', 'groq-gpt-oss-20b'], 2048);
++  const i20 = chain.indexOf('groq-gpt-oss-20b');
++  const i27 = chain.indexOf('groq-qwen3.8-27b');
++  const i120 = chain.indexOf('groq-gpt-oss-120b');
++
++  check('20B is ordered before 27B', i20 >= 0 && i27 >= 0 && i20 < i27, `chain: ${chain.join(' → ')}`);
++  check('27B is ordered before 120B', i27 >= 0 && i120 >= 0 && i27 < i120, `chain: ${chain.join(' → ')}`);
++  check('120B is never treated as the cheapest model', i120 > i20, `120B at index ${i120}, 20B at ${i20}`);
++}
++
++// ── 2. Parsing the provider's own numbers ─────────────────────────────────────
++
++console.log('\n2. rate-limit parsing');
++{
++  const h = parseRateLimitHint(GROQ_429);
++  check('reads the TPM limit', h.limit === 8000, `limit=${h.limit}`);
++  check('reads tokens used', h.used === 3223, `used=${h.used}`);
++  check('reads tokens requested', h.requested === 5591, `requested=${h.requested}`);
++  check(
++    'reads the retry-after instead of guessing',
++    typeof h.retryAfterMs === 'number' && Math.abs(h.retryAfterMs - 6105) < 50,
++    `retryAfterMs=${h.retryAfterMs}`,
++  );
++
++  check('an unrelated error yields no hint', Object.keys(parseRateLimitHint('fetch failed')).length === 0);
++  check('empty input is safe', Object.keys(parseRateLimitHint('')).length === 0);
++
++  const minutes = parseRateLimitHint('please try again in 2m');
++  check('handles minute units', minutes.retryAfterMs === 120_000, `retryAfterMs=${minutes.retryAfterMs}`);
++}
++
++// ── 3. Per-model isolation ────────────────────────────────────────────────────
++
++console.log('\n3. per-model isolation');
++{
++  resetQuotaLedger();
++  recordRateLimit('groq-gpt-oss-20b', GROQ_429);
++
++  check('the throttled model is blocked', isModelRateLimited('groq-gpt-oss-20b') === true);
++  check(
++    'a sibling model on the same provider is NOT blocked',
++    isModelRateLimited('groq-qwen3.8-27b') === false,
++  );
++  check(
++    'another sibling is also unaffected',
++    isModelRateLimited('groq-gpt-oss-120b') === false,
++  );
++
++  // The cooldown should follow the provider's retry-after (~6s), not a blanket 30s.
++  const snapshot = headroomScore('groq-gpt-oss-20b');
++  check('a throttled model scores zero headroom', snapshot === 0, `score=${snapshot}`);
++  check(
++    'an unknown-limits sibling keeps a neutral score',
++    headroomScore('groq-qwen3.8-27b') === 0.5,
++    `score=${headroomScore('groq-qwen3.8-27b')}`,
++  );
++}
++
++// ── 4. Headroom from observed usage ───────────────────────────────────────────
++
++console.log('\n4. headroom from usage');
++{
++  resetQuotaLedger();
++  // This body says "Used 3223", which the ledger records as a FLOOR on its own
++  // estimate — the provider's figure is authoritative and is not additive.
++  recordRateLimit('groq-gpt-oss-20b', GROQ_429); // also teaches limit=8000
++  check('the provider figure is adopted as a floor', estimatedUsage('groq-gpt-oss-20b') === 3223, `used=${estimatedUsage('groq-gpt-oss-20b')}`);
++
++  recordUsage('groq-gpt-oss-20b', 2000);
++  recordUsage('groq-gpt-oss-20b', 500);
++  check('our own usage adds on top of the floor', estimatedUsage('groq-gpt-oss-20b') === 5723, `used=${estimatedUsage('groq-gpt-oss-20b')}`);
++
++  resetQuotaLedger();
++  recordUsage('groq-gpt-oss-20b', 2000);
++  recordUsage('groq-gpt-oss-20b', 2000);
++  check('usage accumulates without a provider snapshot', estimatedUsage('groq-gpt-oss-20b') === 4000, `used=${estimatedUsage('groq-gpt-oss-20b')}`);
++
++  resetQuotaLedger();
++  recordRateLimit('groq-gpt-oss-20b', GROQ_429); // fresh cooldown, ~6s
++  check('a still-cooling model scores 0', headroomScore('groq-gpt-oss-20b') === 0, `score=${headroomScore('groq-gpt-oss-20b')}`);
++
++  resetQuotaLedger();
++  // Teach a limit without blocking: used == limit means fully spent but not banned.
++  recordRateLimit('groq-gpt-oss-20b', 'TPM Limit 8000, Used 0, Requested 1, retry after 0s');
++  recordUsage('groq-gpt-oss-20b', 8000);
++  const spent = headroomScore('groq-gpt-oss-20b');
++  check('a model with its whole budget spent scores low', spent <= 0.01, `score=${spent}`);
++}
++
++// ── 5. Ordering shifts toward models with headroom ────────────────────────────
++
++console.log('\n5. ordering shifts with headroom');
++{
++  resetQuotaLedger();
++  // Burn qwen's budget. It is tier 1 and would normally sit second.
++  recordRateLimit('groq-qwen3.8-27b', 'TPM Limit 6000, Used 6000, Requested 100, retry after 0s');
++  recordUsage('groq-qwen3.8-27b', 6000);
++
++  const { chain } = applyTokenBudget('hi', [], ['groq-gpt-oss-20b', 'groq-qwen3.8-27b', 'groq-gpt-oss-120b'], 2048);
++  const i20 = chain.indexOf('groq-gpt-oss-20b');
++  const i27 = chain.indexOf('groq-qwen3.8-27b');
++  check('a spent model does not jump ahead of a fresh one', i20 < i27, `chain: ${chain.join(' → ')}`);
++
++  // A spent tier-1 model should not be promoted above a fresh tier-0 model
++  // purely by the headroom term.
++  check('headroom cannot outrank a cheaper fresh model', i20 === 0, `first: ${chain[0]}`);
++}
++
++// ── 6. Token estimation sanity ────────────────────────────────────────────────
++
++console.log('\n6. token estimation');
++check('empty text is zero', estimateTokens('') === 0);
++check('estimation rounds up', estimateTokens('abcdefgh') === 3, `got ${estimateTokens('abcdefgh')}`);
++check('longer text estimates more', estimateTokens('a'.repeat(3500)) > estimateTokens('a'.repeat(35)));
++
++resetQuotaLedger();
++
++console.log(`\n${failures === 0 ? 'ALL PASS' : 'FAILURES'} — ${failures} failed`);
++process.exit(failures === 0 ? 0 : 1);
+diff --git a/scripts/test-fallback-isolation.ts b/scripts/test-fallback-isolation.ts
+new file mode 100644
+index 0000000..ab25589
+--- /dev/null
++++ b/scripts/test-fallback-isolation.ts
+@@ -0,0 +1,186 @@
++/**
++ * Fallback isolation regression test
++ * ═════════════════════════════════════════════════════════════════════════════
++ * Reproduces the production failure:
++ *
++ *   [Stream] Attempting Gemini 3.6 Flash (gemini-3.6-flash)...
++ *   [Stream] Failed with ... provider stalled before the first token (20s)
++ *   Fatal: Request timeout — attempted groq/openai/gpt-oss-20b: 429
++ *          TPM Limit 8000, Used 3223, Requested 5591
++ *
++ * Root cause: a 429 on ONE Groq model put the WHOLE Groq provider on a 30s
++ * cooldown, so qwen3.8-27b and gpt-oss-120b — different models with their own
++ * TPM buckets — were skipped. When both Google models also stalled, the chain
++ * had nothing left.
++ *
++ * Adapters are stubbed, so this makes no network calls.
++ *
++ *   npm run test:fallback
++ */
++
++import Module from 'module';
++import { createUserFriendlyError } from '../routing/model-config';
++
++type Behaviour = { ok: true; text: string } | { ok: false; message: string };
++
++const behaviour = new Map<string, Behaviour>();
++const attempted: string[] = [];
++
++/** Wrap failures exactly as the real adapters do — that classification is the bug. */
++function wrap(provider: string, modelId: string, message: string) {
++  return createUserFriendlyError(new Error(message), provider as any, modelId);
++}
++
++function fakeAdapter(provider: string) {
++  return {
++    isAvailable: () => true,
++    generate: async (req: any) => {
++      const key = req.model.modelId;
++      attempted.push(req.model.id);
++      const b = behaviour.get(key) ?? { ok: true, text: `served by ${req.model.id}` };
++      if (!b.ok) throw wrap(provider, req.model.id, b.message);
++      return { text: b.text, modelUsed: req.model.id };
++    },
++    generateStream: async function* (req: any) {
++      const key = req.model.modelId;
++      attempted.push(req.model.id);
++      const b = behaviour.get(key) ?? { ok: true, text: `served by ${req.model.id}` };
++      if (!b.ok) throw wrap(provider, req.model.id, b.message);
++      yield b.text;
++    },
++  };
++}
++
++const origLoad = (Module as any)._load;
++(Module as any)._load = function (request: string, parent: any, isMain: boolean) {
++  if (request === '../adapters' || request.endsWith('/adapters')) {
++    return { getAdapter: (p: string) => fakeAdapter(p), hasAnyProviderAvailable: () => true };
++  }
++  return origLoad.apply(this, [request, parent, isMain]);
++};
++
++process.env.GROQ_API_KEY = 'gsk_test';
++process.env.GROQ_FREE_PLAN_ONLY = 'true';
++process.env.GOOGLE_API_KEY = 'AIza_test';
++
++const TPM_429 =
++  'API error: 429 - {"error":{"message":"Rate limit reached for model in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 3223, Requested 5591. Please try again in 6.1s."}}';
++const STALL = 'provider stalled before the first token (20s)';
++
++let failures = 0;
++function check(name: string, ok: boolean, detail = '') {
++  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  ${detail}` : ''}`);
++  if (!ok) failures++;
++}
++
++async function run(chain: string[]) {
++  attempted.length = 0;
++  // Each scenario starts from clean quota and circuit state. Without this the
++  // failures from one scenario trip the circuit breaker for the next and the
++  // assertions test the harness rather than the behaviour.
++  const { resetQuotaLedger } = await import('../routing/quota-ledger');
++  const { resetFallbackState } = await import('../routing/smart-fallback');
++  resetQuotaLedger();
++  resetFallbackState();
++  let text = '';
++  let modelUsed = '';
++  let error = '';
++  const { streamWithSmartFallback } = await import('../routing/smart-fallback');
++  try {
++    const gen = streamWithSmartFallback(
++      {
++        prompt: 'hello there',
++        systemPrompt: 'be brief',
++        history: [],
++        modelChain: chain,
++        category: 'general' as any,
++        params: { temperature: 0.7, topP: 0.9, topK: 40, maxOutputTokens: 2048 },
++      } as any,
++      id => { modelUsed = id; },
++    );
++    for (;;) {
++      const next = await gen.next();
++      if (next.done) { modelUsed = next.value?.modelUsed ?? modelUsed; break; }
++      text += next.value;
++    }
++  } catch (e) {
++    error = e instanceof Error ? e.message : String(e);
++  }
++  return { attempted: [...attempted], text, modelUsed, error };
++}
++
++async function main() {
++  // ── Scenario A: the exact production failure ──────────────────────────────
++  console.log('\nA. 20B is TPM-limited, Gemini stalls (the reported log)');
++  behaviour.clear();
++  behaviour.set('openai/gpt-oss-20b', { ok: false, message: TPM_429 });
++  behaviour.set('gemini-3.6-flash', { ok: false, message: STALL });
++
++  let r = await run([
++    'groq-gpt-oss-20b',
++    'groq-qwen3.8-27b',
++    'groq-gpt-oss-120b',
++    'gemini-3.6-flash',
++    'gemini-3.5-flash-lite',
++  ]);
++
++  check(
++    'another Groq model is still tried after a per-model 429',
++    r.attempted.some(id => id === 'groq-qwen3.8-27b' || id === 'groq-gpt-oss-120b'),
++    `attempted: ${r.attempted.join(', ') || 'none'}`,
++  );
++  check('the request is served, not failed', Boolean(r.text), r.error || `served by ${r.modelUsed}`);
++
++  // ── Scenario B: every Google model stalls, Groq 20B limited ───────────────
++  console.log('\nB. every Google model stalls while 20B is TPM-limited');
++  behaviour.clear();
++  behaviour.set('openai/gpt-oss-20b', { ok: false, message: TPM_429 });
++  behaviour.set('gemini-3.6-flash', { ok: false, message: STALL });
++  behaviour.set('gemini-3.5-flash-lite', { ok: false, message: STALL });
++  behaviour.set('gemini-3.1-flash-lite', { ok: false, message: STALL });
++
++  r = await run([
++    'groq-gpt-oss-20b',
++    'groq-qwen3.8-27b',
++    'groq-gpt-oss-120b',
++    'gemini-3.6-flash',
++    'gemini-3.5-flash-lite',
++    'gemini-3.1-flash-lite',
++  ]);
++
++  check(
++    'a healthy Groq model serves the request',
++    r.text.length > 0 && r.modelUsed.startsWith('groq-') && r.modelUsed !== 'groq-gpt-oss-20b',
++    r.text ? `served by ${r.modelUsed}` : `FAILED: ${r.error}`,
++  );
++  check(
++    'qwen is among the models considered',
++    r.attempted.includes('groq-qwen3.8-27b') || r.modelUsed === 'groq-qwen3.8-27b',
++    `attempted: ${r.attempted.join(', ')}`,
++  );
++
++  // ── Scenario C: a genuinely dead provider is still skipped ────────────────
++  console.log('\nC. a hard provider-wide failure still cools the provider down');
++  behaviour.clear();
++  behaviour.set('openai/gpt-oss-20b', {
++    ok: false,
++    message: 'API error 401: invalid api key for this provider',
++  });
++
++  r = await run(['groq-gpt-oss-20b', 'groq-qwen3.8-27b', 'gemini-3.6-flash']);
++  check(
++    'an auth failure skips every Groq model and falls to Google',
++    r.text.length > 0 && !r.modelUsed.startsWith('groq-'),
++    r.text ? `served by ${r.modelUsed}` : `FAILED: ${r.error}`,
++  );
++  check(
++    'no second Groq model is attempted after an auth failure',
++    r.attempted.filter(id => id.startsWith('groq-')).length === 1,
++    `groq attempts: ${r.attempted.filter(id => id.startsWith('groq-')).join(', ')}`,
++  );
++
++  console.log(`\n${failures === 0 ? 'ALL PASS' : 'FAILURES'} — ${failures} failed`);
++  process.exit(failures === 0 ? 0 : 1);
++}
++
++main();
+-- 
+2.39.5
+

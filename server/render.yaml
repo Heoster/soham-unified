@@ -1,0 +1,104 @@
+services:
+  - type: web
+    name: soham-backend-server
+    region: oregon
+    env: node
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    plan: free
+    autoDeployTrigger: checksPass
+    healthCheckPath: /api/health/live
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SOHAM_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_FREE_PLAN_ONLY
+        value: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: GOOGLE_AI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_AI_API_TOKEN
+        sync: false
+      - key: ENABLE_CLOUDFLARE_TEXT_AI
+        sync: false
+      - key: ENABLE_CLOUDFLARE_IMAGE_AI
+        sync: false
+      - key: CLOUDFLARE_AI_GATEWAY_ID
+        sync: false
+      - key: USER_AUTH_PROVIDER
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: PINECONE_INDEX_HOST
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      # Distributed rate limiting for multi-instance deployments (strongly
+      # recommended once you scale beyond 1 instance). Optional — without it,
+      # per-instance in-memory limiting is used. Independent of Pinecone vector storage.
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: YOU_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: BRAVE_SEARCH_API_KEY
+        sync: false
+      - key: SERPAPI_KEY
+        sync: false
+      - key: JINA_API_KEY
+        sync: false
+      - key: FIRECRAWL_API_KEY
+        sync: false
+      - key: GNEWS_API_KEY
+        sync: false
+      - key: NEWS_API_KEY
+        sync: false
+      - key: CRICKETDATA_API_KEY
+        sync: false
+      - key: CRICAPI_KEY
+        sync: false
+      - key: ALPHA_VANTAGE_API_KEY
+        sync: false
+
+# ── Horizontal scaling (opt-in, do not enable blindly) ──────────────────────
+# Render does NOT load-balance on the free plan. To scale to multiple
+# instances behind Render's built-in load balancer you need a paid plan.
+# To opt in, copy the service block above into a second service or set:
+#
+#   services:
+#     - type: web
+#       name: soham-backend-server
+#       ...
+#       plan: standard        # or higher; NOT applied by this file while commented
+#       numInstances: 2       # paid plans only
+#
+# Prerequisites before >1 instance:
+#   1. UPSTASH_REDIS_REST_URL / TOKEN set (distributed rate limiter)
+#   2. ALLOWED_ORIGINS explicitly set (prod default is now fail-closed)
+#   3. Statelessness: this service is stateless apart from the rate limiter —
+#      chat history lives in Supabase/Pinecone, not in process memory.
+#   4. Health checks: /api/health/live (liveness) and /api/health/ready (readiness)
+#      are unauthenticated and cheap — wire them into any LB you put in front.

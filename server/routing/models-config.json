@@ -1,0 +1,310 @@
+{
+  "providers": {
+    "groq": {
+      "type": "groq",
+      "apiKeyEnvVar": "GROQ_API_KEY",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "enabled": true,
+      "rateLimit": {
+        "requestsPerMinute": 30,
+        "requestsPerDay": 14400
+      }
+    },
+    "google": {
+      "type": "google",
+      "apiKeyEnvVar": "GOOGLE_API_KEY",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "enabled": true,
+      "rateLimit": {
+        "requestsPerMinute": 15,
+        "requestsPerDay": 1500
+      }
+    },
+    "openrouter": {
+      "type": "openrouter",
+      "apiKeyEnvVar": "OPENROUTER_API_KEY",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "enabled": true,
+      "rateLimit": {
+        "requestsPerMinute": 20,
+        "requestsPerDay": 200
+      }
+    },
+    "cloudflare": {
+      "type": "cloudflare",
+      "apiKeyEnvVar": "CLOUDFLARE_AI_API_TOKEN",
+      "baseUrl": "https://api.cloudflare.com/client/v4",
+      "enabled": true,
+      "rateLimit": {
+        "requestsPerMinute": 15,
+        "requestsPerDay": 500
+      }
+    }
+  },
+  "models": [
+    {
+      "id": "openrouter-free-router",
+      "name": "OpenRouter Free Model Router",
+      "provider": "openrouter",
+      "modelId": "openrouter/free",
+      "category": "general",
+      "description": "OpenRouter free-only dynamic router; no paid model fallback is configured.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "maxOutputTokens": 4096,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 60,
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "name": "Gemini 3.6 Flash",
+      "provider": "google",
+      "modelId": "gemini-3.6-flash",
+      "category": "general",
+      "description": "Google Gemini free-tier model for general chat. Standard API usage only; do not enable paid modes or paid add-ons.",
+      "contextWindow": 1048576,
+      "supportsStreaming": true,
+      "maxOutputTokens": 4096,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 110,
+      "rateLimit": {
+        "requestsPerMinute": 15,
+        "requestsPerDay": 1500,
+        "tokensPerMinute": 250000
+      },
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "name": "Gemini 3.5 Flash-Lite",
+      "provider": "google",
+      "modelId": "gemini-3.5-flash-lite",
+      "category": "general",
+      "description": "Google Gemini free-tier low-latency model. Standard API usage only; do not enable paid modes or paid add-ons.",
+      "contextWindow": 1048576,
+      "supportsStreaming": true,
+      "maxOutputTokens": 4096,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 108,
+      "rateLimit": {
+        "requestsPerMinute": 15,
+        "requestsPerDay": 1500,
+        "tokensPerMinute": 250000
+      },
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "name": "Gemini 3.1 Flash-Lite",
+      "provider": "google",
+      "modelId": "gemini-3.1-flash-lite",
+      "category": "general",
+      "description": "Google Gemini free-tier model for high-throughput lightweight requests. Standard API usage only; do not enable paid modes or paid add-ons.",
+      "contextWindow": 1048576,
+      "supportsStreaming": true,
+      "maxOutputTokens": 4096,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 105,
+      "rateLimit": {
+        "requestsPerMinute": 15,
+        "requestsPerDay": 1500,
+        "tokensPerMinute": 250000
+      },
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "groq-gpt-oss-120b",
+      "name": "GPT-OSS 120B (Groq)",
+      "provider": "groq",
+      "modelId": "openai/gpt-oss-120b",
+      "category": "coding",
+      "description": "Groq Free-plan model for reasoning, coding, and tool-use workflows. Enable Groq only when the account is confirmed on the $0 Free plan.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "maxOutputTokens": 65536,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 120,
+      "rateLimit": {
+        "requestsPerMinute": 30,
+        "requestsPerDay": 1000,
+        "tokensPerMinute": 8000
+      },
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 4096
+      },
+      "enabled": true
+    },
+    {
+      "id": "groq-gpt-oss-20b",
+      "name": "GPT-OSS 20B (Groq)",
+      "provider": "groq",
+      "modelId": "openai/gpt-oss-20b",
+      "category": "general",
+      "description": "Groq Free-plan model for fast reasoning and general chat. Enable Groq only when the account is confirmed on the $0 Free plan.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "maxOutputTokens": 65536,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 118,
+      "rateLimit": {
+        "requestsPerMinute": 30,
+        "requestsPerDay": 1000,
+        "tokensPerMinute": 8000
+      },
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 4096
+      },
+      "enabled": true
+    },
+    {
+      "id": "groq-qwen3.8-27b",
+      "name": "Qwen 3.8 27B (Groq)",
+      "provider": "groq",
+      "modelId": "qwen/qwen3.8-27b",
+      "category": "coding",
+      "description": "Groq Free-plan preview model for reasoning and function/tool-use workflows. Enable Groq only when the account is confirmed on the $0 Free plan.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "maxOutputTokens": 16384,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 116,
+      "rateLimit": {
+        "requestsPerMinute": 30,
+        "requestsPerDay": 1000,
+        "tokensPerMinute": 8000
+      },
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 4096
+      },
+      "enabled": true
+    },
+    {
+      "id": "cloudflare-granite-4-micro",
+      "name": "Granite 4.0 H Micro (Cloudflare)",
+      "provider": "cloudflare",
+      "modelId": "@cf/ibm-granite/granite-4.0-h-micro",
+      "category": "general",
+      "description": "Compact Cloudflare Workers AI chat model; explicitly opt-in because Workers AI usage shares account Neuron quota and may be billable.",
+      "contextWindow": 131000,
+      "supportsStreaming": true,
+      "maxOutputTokens": 4096,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 55,
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "cloudflare-gpt-oss-20b",
+      "name": "GPT-OSS 20B (Cloudflare)",
+      "provider": "cloudflare",
+      "modelId": "@cf/openai/gpt-oss-20b",
+      "category": "coding",
+      "description": "Reasoning-capable Cloudflare Workers AI chat model; explicitly opt-in because Workers AI usage shares account Neuron quota and may be billable.",
+      "contextWindow": 128000,
+      "supportsStreaming": true,
+      "maxOutputTokens": 4096,
+      "lifecycle": {
+        "status": "ACTIVE"
+      },
+      "capabilities": [
+        {
+          "type": "TEXT"
+        }
+      ],
+      "priority": 50,
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    }
+  ]
+}

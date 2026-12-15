@@ -1,0 +1,113 @@
+/**
+ * /api/documents/[...path] — document RAG proxy
+ *
+ * Forwards GET / POST (multipart) / DELETE requests to the backend
+ * /api/documents endpoint, injecting the SOHAM_API_KEY server-side so
+ * it is never exposed to the browser.
+ *
+ * Routes forwarded:
+ *   GET    /api/documents?userId=      → list
+ *   POST   /api/documents/upload       → upload (multipart)
+ *   GET    /api/documents/:id?userId=  → single doc
+ *   DELETE /api/documents/:id?userId=  → delete
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+
+const SERVER_URL =
+  process.env.NEXT_PUBLIC_SERVER_URL ||
+  process.env.SERVER_URL ||
+  'http://localhost:8080';
+
+const SOHAM_API_KEY = process.env.SOHAM_API_KEY ?? '';
+
+export const dynamic = 'force-dynamic';
+
+function buildUpstreamUrl(path: string[], searchParams: URLSearchParams): string {
+  const joined = path.join('/');
+  const qs = searchParams.toString();
+  return `${SERVER_URL}/api/documents/${joined}${qs ? `?${qs}` : ''}`;
+}
+
+export async function GET(
+  request: NextRequest,
+  { params }: { params: { path: string[] } },
+) {
+  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${SOHAM_API_KEY}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
+  } catch (err) {
+    return NextResponse.json(
+      { error: 'Backend unreachable', detail: err instanceof Error ? err.message : String(err) },
+      { status: 502 },
+    );
+  }
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: { path: string[] } },
+) {
+  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  try {
+    // For multipart/form-data (upload), stream the body through as-is.
+    const contentType = request.headers.get('content-type') ?? '';
+    const body = await request.arrayBuffer();
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${SOHAM_API_KEY}`,
+    };
+    // Only forward Content-Type for multipart so the boundary is preserved.
+    // For JSON the backend infers it; don't send an empty string.
+    if (contentType) headers['Content-Type'] = contentType;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body,
+    });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
+  } catch (err) {
+    return NextResponse.json(
+      { error: 'Backend unreachable', detail: err instanceof Error ? err.message : String(err) },
+      { status: 502 },
+    );
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: { path: string[] } },
+) {
+  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  try {
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${SOHAM_API_KEY}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
+  } catch (err) {
+    return NextResponse.json(
+      { error: 'Backend unreachable', detail: err instanceof Error ? err.message : String(err) },
+      { status: 502 },
+    );
+  }
+}
+
+export async function OPTIONS() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    },
+  });
+}

@@ -1,0 +1,136 @@
+{
+  "providers": {
+    "groq": {
+      "type": "groq",
+      "apiKeyEnvVar": "GROQ_API_KEY",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "enabled": true
+    },
+    "google": {
+      "type": "google",
+      "apiKeyEnvVar": "GOOGLE_API_KEY",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "enabled": true
+    },
+    "openrouter": {
+      "type": "openrouter",
+      "apiKeyEnvVar": "OPENROUTER_API_KEY",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "enabled": true
+    }
+  },
+  "models": [
+    {
+      "id": "gemini-3.6-flash",
+      "name": "Gemini 3.6 Flash",
+      "provider": "google",
+      "modelId": "gemini-3.6-flash",
+      "category": "general",
+      "description": "Google Gemini model for everyday chat, writing and analysis, with a very long context window.",
+      "contextWindow": 1048576,
+      "supportsStreaming": true,
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "name": "Gemini 3.5 Flash-Lite",
+      "provider": "google",
+      "modelId": "gemini-3.5-flash-lite",
+      "category": "general",
+      "description": "Lighter Gemini model tuned for quick, low-latency answers.",
+      "contextWindow": 1048576,
+      "supportsStreaming": true,
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "name": "Gemini 3.1 Flash-Lite",
+      "provider": "google",
+      "modelId": "gemini-3.1-flash-lite",
+      "category": "general",
+      "description": "Lightweight Gemini model for short, simple requests.",
+      "contextWindow": 1048576,
+      "supportsStreaming": true,
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "openrouter-free-router",
+      "name": "OpenRouter Free Model Router",
+      "provider": "openrouter",
+      "modelId": "openrouter/free",
+      "category": "general",
+      "description": "OpenRouter’s free router. It picks one of the free models available on OpenRouter for each request.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "defaultParams": {
+        "temperature": 0.7,
+        "topP": 0.9,
+        "maxOutputTokens": 2048
+      },
+      "enabled": true
+    },
+    {
+      "id": "groq-gpt-oss-120b",
+      "name": "GPT-OSS 120B (Groq)",
+      "provider": "groq",
+      "modelId": "openai/gpt-oss-120b",
+      "category": "coding",
+      "description": "OpenAI’s open-weight GPT-OSS 120B, served by Groq. Suited to reasoning and coding.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 4096
+      },
+      "enabled": true
+    },
+    {
+      "id": "groq-gpt-oss-20b",
+      "name": "GPT-OSS 20B (Groq)",
+      "provider": "groq",
+      "modelId": "openai/gpt-oss-20b",
+      "category": "general",
+      "description": "OpenAI’s open-weight GPT-OSS 20B, served by Groq. Fast reasoning and general chat.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 4096
+      },
+      "enabled": true
+    },
+    {
+      "id": "groq-qwen3.8-27b",
+      "name": "Qwen 3.8 27B (Groq)",
+      "provider": "groq",
+      "modelId": "qwen/qwen3.8-27b",
+      "category": "coding",
+      "description": "Qwen 3.8 27B, served by Groq as a preview model. Suited to reasoning and tool use.",
+      "contextWindow": 131072,
+      "supportsStreaming": true,
+      "defaultParams": {
+        "temperature": 0.6,
+        "topP": 0.9,
+        "maxOutputTokens": 4096
+      },
+      "enabled": true
+    }
+  ]
+}
