@@ -1,3 +1,12 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# NOT EXECUTED IN THIS REPOSITORY.
+#
+# GitHub Actions only reads `.github/workflows/` at the root of the repository,
+# so this file stopped running when `ui/` was unified into soham-unified. The
+# canonical, path-filtered definition is `/.github/workflows/ui.yml` — edit that
+# one. This copy is kept so `ui/` still carries its own CI if it is ever split
+# back out into a standalone repo; keep the two in sync.
+# ─────────────────────────────────────────────────────────────────────────────
 name: CI
 
 # Every push to main and every pull request. Two jobs, both required to pass

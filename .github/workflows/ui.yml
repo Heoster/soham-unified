@@ -1,0 +1,167 @@
+# UI CI — the gate for the Next.js app in `ui/`.
+#
+# WHY THIS FILE IS AT THE ROOT
+# GitHub Actions only reads `.github/workflows/` at the repository root, so the
+# per-project copy at `ui/.github/workflows/ci.yml` never ran after the two
+# projects were unified (`actions/workflows` → total_count: 0). This file is now
+# the canonical definition; the nested one is kept for a future standalone split
+# of `ui/` and is marked as such.
+#
+# Same two jobs as before — `verify` (the gate anyone can reproduce locally) and
+# `e2e` (the real chat screen against the demo backend) — same Node major (26,
+# pinned to `engines` in ui/package.json so Vercel sees the same runtime), with
+# `working-directory: ui` and `paths` filters added.
+#
+# Minutes note: this repo is private, so every run bills Actions minutes. The
+# filters mean a backend-only change (or a commit touching only root docs) runs
+# nothing here; `ui/**` changes run both jobs.
+name: UI CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ui/**'
+      - 'ui/package-lock.json'
+      - '.github/workflows/ui.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ui/**'
+      - 'ui/package-lock.json'
+      - '.github/workflows/ui.yml'
+  workflow_dispatch:
+
+# A new push to the same branch cancels the previous run — no point burning
+# minutes on a commit nobody will look at again.
+concurrency:
+  group: ui-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The build reads these at compile time and fails without the Firebase set.
+  # They are obviously fake: nothing here reaches a real Google project,
+  # because no test makes a network call that needs one.
+  NEXT_PUBLIC_FIREBASE_API_KEY: AIzaSyCI-placeholder-not-a-real-key
+  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ci-test.firebaseapp.com
+  NEXT_PUBLIC_FIREBASE_PROJECT_ID: ci-test
+  NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ci-test.appspot.com
+  NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: '000000000000'
+  NEXT_PUBLIC_FIREBASE_APP_ID: 1:000000000000:web:0000000000000000000000
+  NEXT_PUBLIC_SITE_URL: http://localhost:3000
+  NEXT_PUBLIC_APP_URL: http://localhost:3000
+  # Keep Next from scanning analytics/telemetry during CI.
+  NEXT_TELEMETRY_DISABLED: '1'
+
+# Every `run:` step below executes inside `ui/`, exactly as it did when the
+# workflow lived there.
+defaults:
+  run:
+    working-directory: ui
+
+jobs:
+  verify:
+    name: Typecheck, lint, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          # Matches engines in package.json — Vercel reads that field and it
+          # overrides the dashboard setting, so CI must test the same major or
+          # the green run means nothing. Node 26 became Active LTS on
+          # 2026-10-28 and is supported to 2029-04; 22 reaches end of life on
+          # 2027-04-30, which is why the deploy target moved.
+          node-version: 26
+          cache: npm
+          # Without this, setup-node looks for a lockfile at the repo root and
+          # fails the job looking for one that is not there.
+          cache-dependency-path: ui/package-lock.json
+
+      # `npm ci` rather than `npm install`: it installs exactly the lockfile and
+      # fails if package.json and the lock have drifted, which is the failure
+      # worth catching in CI.
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npx vitest run
+
+      # The Markdown pipeline is the one place where a plausible-looking change
+      # can silently reintroduce an XSS hole, or delete every formula in every
+      # reply. It gets its own named step so a failure says which.
+      - name: Markdown rendering safety
+        run: npx vite-node scripts/test-markdown-sanitize.mjs
+
+      - name: Document RAG client
+        run: npx vite-node scripts/test-documents.mjs
+
+      - name: Video query resolution
+        run: node scripts/test-play-query.mjs
+
+      - name: Production build
+        run: npm run build
+        env:
+          CI: '1'
+
+  e2e:
+    name: Chat works end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: verify
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          # Matches engines in package.json — Vercel reads that field and it
+          # overrides the dashboard setting, so CI must test the same major or
+          # the green run means nothing.
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # CHAT_DEMO serves a canned stream instead of calling the Express backend,
+      # so this exercises the real chat screen — streaming, markdown, widgets —
+      # without any API keys.
+      - name: Build with the demo backend
+        run: npm run build
+        env:
+          CI: '1'
+          CHAT_DEMO: 'true'
+          NEXT_PUBLIC_CHAT_DEMO: 'true'
+
+      - name: Start the app
+        run: |
+          npm run start -- -p 3000 > /tmp/next.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000/api/health > /dev/null 2>&1 \
+              || curl -fsS http://localhost:3000/ > /dev/null 2>&1; then
+              echo "up after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "server did not start"; cat /tmp/next.log; exit 1
+
+      - name: Smoke test
+        run: node scripts/smoke-test.mjs
+
+      - name: Server log on failure
+        if: failure()
+        run: cat /tmp/next.log

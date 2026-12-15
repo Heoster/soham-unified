@@ -1,3 +1,12 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# NOT EXECUTED IN THIS REPOSITORY.
+#
+# GitHub Actions only reads `.github/workflows/` at the root of the repository,
+# so this file stopped running when `server/` was unified into soham-unified.
+# The canonical, path-filtered definition is `/.github/workflows/server.yml` —
+# edit that one. This copy is kept so `server/` still carries its own CI if it
+# is ever split back out into a standalone repo; keep the two in sync.
+# ─────────────────────────────────────────────────────────────────────────────
 name: CI
 
 on:
@@ -20,10 +29,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -83,7 +92,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Verify lockdown against a permissive-policy fixture
         run: |
           set -o pipefail
