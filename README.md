@@ -56,13 +56,17 @@ A stateless Node.js/Express backend that owns everything intelligent: chat orche
 
 ### The agent loop
 
-A chat request is not a single model prompt. The pipeline is plan → execute → synthesize:
+A chat request is not a single model prompt. The pipeline is plan → ground → execute → synthesize → complete:
 
-1. **Plan** (`core/soham-agent.ts`): a planner model turns the message into a JSON tool plan, validated with zod against a known capability manifest (max 6 tools, deduplicated, 10s cap; garbage or timeout falls back to the legacy regex tool path). A planner-worthiness gate skips model planning entirely for pure greetings/acknowledgements.
-2. **Execute** (`tools/agent-tools.ts`): tools run in parallel with per-tool 30s caps and bounded output; any tool failure returns `ok:false` instead of killing the request.
-3. **Synthesize**: the existing chat path streams the final answer over grounded tool context plus RAG (documents, memories, profile), live-data context, and authenticated server-side history.
+1. **Plan** (`core/soham-agent.ts`): a planner model turns the message into a JSON tool plan, validated with zod against a known capability manifest (max 6 tools, deduplicated, 3.5s cap; garbage or timeout falls back to the legacy regex tool path). A planner-worthiness gate skips model planning entirely for pure greetings/acknowledgements.
+2. **Ground** (`core/evidence-policy.ts`): "may this be answered from memory?" is decided in **code**, not by a model — statistics, rankings, classifications/statuses, current office holders, prices and anything time-sensitive get a lookup even when the planner (or a planner failure) produced no tool. Tool choice is model work; the floor under it is not.
+3. **Execute** (`tools/agent-tools.ts`): tools run in parallel with per-tool 30s caps and bounded output; any tool failure returns `ok:false` instead of killing the request.
+4. **Synthesize**: the existing chat path streams the final answer over grounded tool context plus RAG (documents, memories, profile), live-data context, and authenticated server-side history.
+5. **Complete** (`core/answer-completion.ts`): a drawn chart must arrive with its numbers — if the reply omits the table, it is appended verbatim from the tool result.
 
-Available planner tools include `web_search`, `web_read`, `wikipedia`, `news_search`, weather/sports/finance lookups, skill tools (fact-check, dictionary, translate, sentiment, grammar, quiz, recipe, joke, summarize), `play_video`, `image_generate`, and deterministic `chart`. `SOHAM_AGENT_DISABLED=1` is an ops kill-switch that bypasses the planner.
+None of this depends on provider-native function calling: the planner is plain JSON, so models that cannot emit tool calls still get tools, and the evidence policy makes the routing deterministic underneath them.
+
+Available planner tools include `web_search`, `web_read`, `wikipedia`, `news_search`, weather/sports/finance lookups, skill tools (fact-check, dictionary, translate, sentiment, grammar, quiz, recipe, joke, summarize), `play_video`, `image_generate`, and deterministic `chart`. `SOHAM_AGENT_DISABLED=1` bypasses the planner; `SOHAM_EVIDENCE_POLICY_DISABLED=1` bypasses only the evidence policy. Details: `server/docs/SOHAM_AGENT_LOOP.md`.
 
 ### Model routing and fallback
 
@@ -127,7 +131,7 @@ npm run dev                 # http://localhost:8080
 npm run build && npm start
 ```
 
-Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
+Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
 
 ---
 
