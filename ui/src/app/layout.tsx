@@ -12,6 +12,7 @@ import PageTransition from '@/components/page-transition';
 import { PWAPrompt } from '@/components/pwa-prompt';
 import { formatProviderList } from '@/lib/model-catalog';
 import { ServerKeepAlive } from '@/components/server-keepalive';
+import { ServerHealthProbe } from '@/components/server-health-probe';
 import { NotificationListener } from '@/components/notification-listener';
 import { validateStartup } from '@/lib/startup-validation';
 import { StructuredData } from '@/components/seo/structured-data';
@@ -195,6 +196,9 @@ export default function RootLayout({
             >
               <Analytics />
               <ServerKeepAlive />
+              {/* Every page load asks the backend how it is and prints the
+                  answer to the console — no key or backend URL in the browser. */}
+              <ServerHealthProbe />
               <LoadingManager />
               <NotificationListener />
               <PageTransition>

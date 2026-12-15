@@ -95,7 +95,15 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
   }
 
   // ── Rate limit ────────────────────────────────────────────────────────────
-  const limit = path[0] === 'chat' || path[0] === 'memory' ? LIMITS.chat : LIMITS.chat;
+  /*
+   * Health gets its own bucket.
+   *
+   * It is a cheap GET that the browser now issues once per page load, and
+   * charging it to the chat tier (30/min) would let reloads eat into the budget
+   * that protects the expensive routes. Everything else keeps the chat tier —
+   * per-endpoint policy is not something this one line should improvise.
+   */
+  const limit = path[0] === 'health' ? LIMITS.general : LIMITS.chat;
   const rl = checkRateLimit(getClientIp(request), limit);
   if (!rl.success) {
     return new Response(
