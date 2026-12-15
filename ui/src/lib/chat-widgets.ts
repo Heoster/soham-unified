@@ -11,16 +11,22 @@
  *
  *   detectWidgetIntent(message)   — what the user asked for, before sending
  *   inferWidgetsFromReply(...)    — special widgets found in the finished reply
+ *
+ * Two of them are not asked for at all, they are read from the turn:
+ *   • news    — headline cards, from the backend's structured `news` payload
+ *   • events  — an agenda of the dates the reply itself states
  *   extractCodeFiles(markdown)    — code blocks, with a filename guess
  *   buildPreviewHtml(files)       — one runnable HTML document (for <iframe srcDoc>)
  *   buildDownloadBlob(file, all)  — the file a Download button hands over
  */
 
 import {SOHAM_TIME_ZONE_LABEL} from './soham-time';
+import {eventsFromReply, type ReplyEvent} from './chat-events';
+import type {MessageNews, MessageNewsItem} from './types';
 
 // ── Widget types ─────────────────────────────────────────────────────────────
 
-export type ChatWidgetType = 'clock' | 'timer' | 'code' | 'chart' | 'image';
+export type ChatWidgetType = 'clock' | 'timer' | 'code' | 'chart' | 'image' | 'news' | 'events';
 
 /** IST clock widget: shows SOHAM's server clock, synced when the reply lands. */
 export interface ClockWidget {
@@ -74,7 +80,40 @@ export interface ImageWidget {
   src?: string;
 }
 
-export type ChatWidget = ClockWidget | TimerWidget | CodeWidget | ChartWidget | ImageWidget;
+/**
+ * Headline cards for a news answer. The data comes from the backend's `news`
+ * payload (`server/core/news-digest.ts`), not from parsing the reply: a
+ * headline card without a real publication time would be decoration.
+ */
+export interface NewsWidget {
+  type: 'news';
+  id: string;
+  /** The query the headlines were found for, when the backend sent one. */
+  query?: string;
+  /** When the digest was assembled (ISO). */
+  fetchedAt?: string;
+  items: MessageNewsItem[];
+}
+
+/**
+ * An agenda of the dated rows a reply states — "what's on this week", an exam
+ * schedule, a fixture list. Read from the reply by `eventsFromReply`, never
+ * invented: a row appears only because the answer named its date.
+ */
+export interface EventsWidget {
+  type: 'events';
+  id: string;
+  items: ReplyEvent[];
+}
+
+export type ChatWidget =
+  | ClockWidget
+  | TimerWidget
+  | CodeWidget
+  | ChartWidget
+  | ImageWidget
+  | NewsWidget
+  | EventsWidget;
 
 // ── What the user asked for ──────────────────────────────────────────────────
 
@@ -738,6 +777,41 @@ export function extractSvg(markdown: string): string | null {
   return candidate.startsWith('<svg') ? candidate : `<svg xmlns="http://www.w3.org/2000/svg">${candidate}</svg>`;
 }
 
+// ── News and events ──────────────────────────────────────────────────────────
+
+/**
+ * The news widget for a message, or null when the turn had no headlines.
+ *
+ * Re-validated here rather than trusted: `chat-news.ts` is the only reader, and
+ * a message restored from IndexedDB may predate today's caps.
+ */
+export function newsWidgetFromDigest(news: MessageNews | null | undefined): NewsWidget | null {
+  if (!news || !Array.isArray(news.items) || news.items.length === 0) return null;
+  const items = news.items
+    .filter(item => item && typeof item.url === 'string' && /^https?:\/\//i.test(item.url))
+    .slice(0, 6);
+  if (items.length === 0) return null;
+  return {
+    type: 'news',
+    id: 'news',
+    items,
+    ...(news.query ? {query: news.query} : {}),
+    ...(news.fetchedAt ? {fetchedAt: news.fetchedAt} : {}),
+  };
+}
+
+/**
+ * The events widget for a reply, or null when the reply states no dates.
+ *
+ * "Events" here means rows with a date the reader could put in a calendar. A
+ * reply that merely mentions a date in prose gets nothing — see chat-events.ts
+ * for why that boundary is drawn there.
+ */
+export function eventsWidgetFromReply(content: string, now = Date.now()): EventsWidget | null {
+  const items = eventsFromReply(content, now);
+  return items.length > 0 ? {type: 'events', id: 'events', items} : null;
+}
+
 // ── Assembling a message's widgets ───────────────────────────────────────────
 
 export interface WidgetBuildInput {
@@ -748,6 +822,8 @@ export interface WidgetBuildInput {
   clock?: Omit<ClockWidget, 'type' | 'id'> | null;
   /** Image URL returned by the backend for an image request. */
   imageUrl?: string;
+  /** Structured headlines from the backend's `news` event, when there were any. */
+  news?: MessageNews | null;
 }
 
 /**
@@ -755,7 +831,7 @@ export interface WidgetBuildInput {
  * code. Code is added by the message renderer from the live text so it also
  * previews while streaming; `inferWidgetsFromReply` covers saved messages.
  */
-export function inferWidgetsFromReply({content, intent, clock, imageUrl}: WidgetBuildInput): ChatWidget[] {
+export function inferWidgetsFromReply({content, intent, clock, imageUrl, news}: WidgetBuildInput): ChatWidget[] {
   const widgets: ChatWidget[] = [];
 
   if (intent.clock) {
@@ -783,6 +859,14 @@ export function inferWidgetsFromReply({content, intent, clock, imageUrl}: Widget
   if (imageUrl) {
     widgets.push({type: 'image', id: 'image', kind: 'url', title: 'Generated image', src: imageUrl});
   }
+
+  // Headlines and an agenda are read from the turn, not asked for. Both stay
+  // quiet when the turn has nothing to put in them.
+  const newsWidget = newsWidgetFromDigest(news);
+  if (newsWidget) widgets.push(newsWidget);
+
+  const eventsWidget = eventsWidgetFromReply(content);
+  if (eventsWidget) widgets.push(eventsWidget);
 
   if (intent.chart) {
     const chart = chartFromReply(content, 'Chart from the answer');
@@ -820,8 +904,14 @@ export function inferWidgetsFromReply({content, intent, clock, imageUrl}: Widget
  * so this reads only the reply itself and stays conservative: a clock is added
  * when the reply states SOHAM's IST time, code when it has a fenced block.
  */
-export function widgetsForStoredMessage(content: string, imageUrl?: string): ChatWidget[] {
+export function widgetsForStoredMessage(content: string, imageUrl?: string, news?: MessageNews | null): ChatWidget[] {
   const widgets: ChatWidget[] = [];
+
+  const newsWidget = newsWidgetFromDigest(news);
+  if (newsWidget) widgets.push(newsWidget);
+
+  const eventsWidget = eventsWidgetFromReply(content);
+  if (eventsWidget) widgets.push(eventsWidget);
 
   if (imageUrl) {
     widgets.push({type: 'image', id: 'image', kind: 'url', title: 'Generated image', src: imageUrl});

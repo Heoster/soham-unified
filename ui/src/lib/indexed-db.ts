@@ -59,6 +59,8 @@ export interface DBMessage {
   videoSearch?: unknown;
   /** Research sources behind the reply (see lib/chat-sources.ts). */
   sources?: unknown;
+  /** Headline cards behind a news reply (see lib/chat-news.ts). */
+  news?: unknown;
   /** Tools the agent ran, and how long the turn took. */
   agentTools?: unknown;
   responseTime?: unknown;

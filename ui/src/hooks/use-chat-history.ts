@@ -3,6 +3,7 @@
 import {useState, useEffect, useCallback, useRef} from 'react';
 import {type Chat, type Message} from '@/lib/types';
 import {readSources} from '@/lib/chat-sources';
+import {readNews} from '@/lib/chat-news';
 import {EMPTY_REPLY_MESSAGE, emptyReplyPatch} from '@/lib/chat-empty-reply';
 import {useAuth} from './use-auth';
 import {
@@ -44,6 +45,7 @@ function toDBMessage(msg: Message, chatId: string, userId: string): DBMessage {
     video: msg.video,
     videoSearch: msg.videoSearch,
     sources: msg.sources,
+    news: msg.news,
     agentTools: msg.agentTools,
     responseTime: msg.responseTime,
     degradedLayers: msg.degradedLayers,
@@ -68,6 +70,8 @@ function fromDBMessage(db: DBMessage): Message {
     // Re-run the reader on the way out: rows come off disk, not the wire, and
     // a stored entry could predate today's rules.
     sources: readSources(db.sources),
+    // Same rule as sources: the reader runs again on the way out of disk.
+    news: readNews(db.news) ?? undefined,
     agentTools: Array.isArray(db.agentTools)
       ? db.agentTools.filter((tool): tool is string => typeof tool === 'string')
       : undefined,
@@ -333,6 +337,7 @@ export function useChatHistory() {
           | 'video'
           | 'videoSearch'
           | 'sources'
+          | 'news'
           | 'agentTools'
           | 'responseTime'
           | 'degradedLayers'

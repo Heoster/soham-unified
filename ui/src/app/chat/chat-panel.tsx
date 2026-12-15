@@ -1,7 +1,8 @@
 'use client';
 
-import {type Chat, type Settings, type Message, type MessageAttachment, type MessageSource} from '@/lib/types';
+import {type Chat, type Settings, type Message, type MessageAttachment, type MessageSource, type MessageNews} from '@/lib/types';
 import {readSources} from '@/lib/chat-sources';
+import {readNews} from '@/lib/chat-news';
 import {ChatInput} from '@/components/chat/chat-input';
 import {ChatMessages} from '@/components/chat/chat-messages';
 import {StarterPrompts} from '@/components/chat/example-prompts';
@@ -59,6 +60,7 @@ interface ChatPanelProps {
         | 'video'
         | 'videoSearch'
         | 'sources'
+        | 'news'
         | 'agentTools'
         | 'responseTime'
         | 'degradedLayers'
@@ -75,7 +77,7 @@ interface ChatPanelProps {
 
 // ── SSE event types ────────────────────────────────────────────────────────────
 interface SSEEvent {
-  type: 'status' | 'token' | 'done' | 'error' | 'image' | 'play' | 'sources' | 'tools';
+  type: 'status' | 'token' | 'done' | 'error' | 'image' | 'play' | 'sources' | 'news' | 'tools';
   text?: string;
   url?: string;
   provider?: string;
@@ -84,6 +86,8 @@ interface SSEEvent {
   responseTime?: string;
   /** `sources` event — research URLs behind the answer. */
   sources?: Array<{title?: string; url?: string; tool?: string}>;
+  /** `news` event — structured headlines (see server core/news-digest.ts). */
+  news?: unknown;
   /** `tools` event — Groq builtin tool names (strings, not research URLs). */
   toolsUsed?: Array<{tool?: string; ok?: boolean; output?: string; data?: Record<string, unknown>}> | string[];
   /** `done` — tools the agent ran, and which planner chose them. */
@@ -195,6 +199,7 @@ async function streamFromBackend(
   imageText?: string;
   video?: VideoPlayback | null;
   sources?: MessageSource[];
+  news?: MessageNews;
   agentTools?: string[];
   responseTime?: string;
   degradedLayers?: string[];
@@ -294,6 +299,9 @@ async function streamFromBackend(
   // Sources arrive once per turn, before tokens. Kept even if an `error`
   // follows, so a partial answer still shows where it came from.
   let sources: MessageSource[] = [];
+  // Headlines arrive once per turn, like sources. Kept separately because they
+  // are rendered differently (cards with a publisher and an age, not links).
+  let news: MessageNews | null = null;
 
   try {
     while (true) {
@@ -329,6 +337,13 @@ async function streamFromBackend(
               // capped by the backend, re-checked in readSources.
               const read = readSources(event.sources);
               if (read.length) sources = read;
+              break;
+            }
+            case 'news': {
+              // {type:'news', news:{query, fetchedAt, items:[{title,url,publisher,publishedAt}]}}
+              // Re-checked by readNews: a malformed row must not reach the DOM.
+              const read = readNews(event.news);
+              if (read) news = read;
               break;
             }
             case 'tools':
@@ -396,7 +411,7 @@ async function streamFromBackend(
               }
               break;
             case 'error':
-              return {error: event.text ?? 'Unknown error', sources, ...meta};
+              return {error: event.text ?? 'Unknown error', sources, news: news ?? undefined, ...meta};
           }
         } catch {
           // malformed chunk — skip
@@ -407,7 +422,7 @@ async function streamFromBackend(
     reader.releaseLock();
   }
 
-  return {...meta, video, sources: sources.length ? sources : undefined};
+  return {...meta, video, sources: sources.length ? sources : undefined, news: news ?? undefined};
 }
 
 /**
@@ -721,6 +736,7 @@ export function ChatPanel({
             // Keep whatever sources did arrive: the partial answer may already
             // be on screen, and its citations are still true.
             sources: result.sources?.length ? result.sources : undefined,
+            news: result.news?.items.length ? result.news : undefined,
             failed: true,
           });
           finalizeMessage(chat.id, placeholderId);
@@ -775,6 +791,7 @@ export function ChatPanel({
         // on the message.
         const metaPatch = {
           sources: result.sources?.length ? result.sources : undefined,
+          news: result.news?.items.length ? result.news : undefined,
           agentTools: result.agentTools?.length ? result.agentTools : undefined,
           responseTime: result.responseTime,
           degradedLayers: result.degradedLayers?.length ? result.degradedLayers : undefined,

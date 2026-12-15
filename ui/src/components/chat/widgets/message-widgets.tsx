@@ -4,7 +4,8 @@
  * MessageWidgets — puts the widgets of a message together, in order.
  *
  * One message can carry several: an IST clock above the answer, a timer to
- * start, the code it wrote with a live preview, a chart of its numbers. The
+ * start, the headlines behind a news answer, an agenda of the dates it states,
+ * the code it wrote with a live preview, a chart of its numbers. The
  * renderer only has to say which widgets apply; this component decides how
  * they stack and remembers nothing, so it works for streamed, saved and
  * re-rendered messages alike.
@@ -16,6 +17,8 @@ import {TimerWidget} from './timer-widget';
 import {CodeWidget} from './code-widget';
 import {ChartWidget} from './chart-widget';
 import {ImageWidget} from './image-widget';
+import {NewsWidget} from './news-widget';
+import {EventsWidget} from './events-widget';
 import type {ChatWidget} from '@/lib/chat-widgets';
 import type {CodeFile} from '@/lib/chat-widgets';
 import {cn} from '@/lib/utils';
@@ -63,6 +66,17 @@ export const MessageWidgets = memo(function MessageWidgets({widgets, liveCode, c
                 unit={widget.unit}
               />
             );
+          case 'news':
+            return (
+              <NewsWidget
+                key={`${widget.id}-${widget.type}`}
+                items={widget.items}
+                query={widget.query}
+                fetchedAt={widget.fetchedAt}
+              />
+            );
+          case 'events':
+            return <EventsWidget key={`${widget.id}-${widget.type}`} items={widget.items} />;
           case 'image':
             return (
               <ImageWidget
