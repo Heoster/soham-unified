@@ -127,7 +127,7 @@ npm run dev                 # http://localhost:8080
 npm run build && npm start
 ```
 
-Useful scripts: `npm run typecheck`, `npm run test:agent`-style suites (`test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`), and `npm run health`. Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
+Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, and `npm run health`. All of them run in CI (`server/.github/workflows/ci.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
 
 ---
 
