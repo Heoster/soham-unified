@@ -46,7 +46,7 @@ soham-unified/
     └── package.json
 ```
 
-Each subproject keeps its own `package.json`, lockfile, tests, and CI workflow (`.github/workflows/ci.yml` inside each folder), so either side can still be built, tested, and reasoned about in isolation.
+Each subproject keeps its own `package.json`, lockfile, and test suites, so either side can still be built, tested, and reasoned about in isolation. CI runs from the repository root — `.github/workflows/server.yml` and `.github/workflows/ui.yml`, each path-filtered to its own subtree — because GitHub Actions only reads `.github/workflows/` at the root. The older per-project copies (`server/.github/workflows/ci.yml`, `ui/.github/workflows/ci.yml`) are kept for a future standalone split and are marked as not executed.
 
 ---
 
@@ -127,7 +127,7 @@ npm run dev                 # http://localhost:8080
 npm run build && npm start
 ```
 
-Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, and `npm run health`. All of them run in CI (`server/.github/workflows/ci.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
+Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
 
 ---
 
@@ -183,8 +183,8 @@ Secrets handling: `SUPABASE_SERVICE_ROLE_KEY`, provider keys, and the shared API
 
 ## CI/CD and deployment
 
-- **Backend:** GitHub Actions runs `npm ci`, typecheck, production build, and offline test suites on pushes/PRs. The Render blueprint sets `autoDeployTrigger: checksPass`, so the linked Render service deploys only after CI passes on `main`. Health checks use `/api/health/live`.
-- **Frontend:** Vercel builds the Next.js app from `main`; server-side proxy routes use `SERVER_URL` pointing at `https://soham-backend-dwpp.onrender.com`. A Netlify build path also exists (`netlify.toml`, `scripts/netlify-build.js`) if that host is preferred.
+- **Backend:** GitHub Actions runs `npm ci`, typecheck, production build, and the offline test suites (plus the RLS lockdown migration against a real Postgres service) for any change under `server/**` — `.github/workflows/server.yml`. The Render blueprint sets `autoDeployTrigger: checksPass`, so the linked Render service deploys only after those checks pass on `main`. Health checks use `/api/health/live`.
+- **Frontend:** Vercel builds the Next.js app from `main` (`.github/workflows/ui.yml` gates `ui/**` changes: typecheck, lint, vitest, markdown-safety, documents, play-query, production build, and a demo-backend chat e2e); server-side proxy routes use `SERVER_URL` pointing at `https://soham-backend-dwpp.onrender.com`. A Netlify build path also exists (`netlify.toml`, `scripts/netlify-build.js`) if that host is preferred.
 - **Local production-like run:** `docker compose` in `server/`, or `npm run dev:full`-style separate processes (frontend on :3000, backend on :8080).
 
 ## History

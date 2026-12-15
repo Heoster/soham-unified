@@ -1,0 +1,123 @@
+# Server CI — the gate for the Express backend in `server/`.
+#
+# WHY THIS FILE IS AT THE ROOT
+# GitHub Actions only ever reads `.github/workflows/` at the root of the
+# repository. The per-project copy at `server/.github/workflows/ci.yml` was
+# carried over from the pre-unification repo and never ran here
+# (`gh api repos/…/actions/workflows` → total_count: 0), so no test gated
+# `main` and Render's `autoDeployTrigger: checksPass` was waiting on checks
+# that did not exist. This file is now the canonical definition; the nested one
+# is kept only for a future standalone split of `server/` and is marked as such.
+#
+# The commands are identical to that nested file — same Node major (20), same
+# suites — with two additions: `working-directory: server` and `paths` filters,
+# so a UI-only change does not pay for the backend suites (and `ui.yml` does
+# not pay for these). `workflow_dispatch` runs regardless of the filters.
+name: Server CI
+
+on:
+  push:
+    paths:
+      - 'server/**'
+      - '.github/workflows/server.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every `run:` step below executes inside `server/`, exactly as it did when the
+# workflow lived there.
+defaults:
+  run:
+    working-directory: server
+
+jobs:
+  verify:
+    name: Typecheck, build, and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          # Without this, setup-node looks for a lockfile at the repo root and
+          # fails the job looking for one that is not there.
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Run Cloudflare integration tests (mocked)
+        run: npm run test:cloudflare
+
+      - name: Run output sanitizer checks
+        run: npm run test:sanitizer
+
+      - name: Run token-detector and fallback checks
+        run: npm run test:token-fallback
+
+      - name: Run agent planner/executor checks
+        run: npm run test:agent
+
+      - name: Run YouTube playback checks
+        run: npm run test:youtube
+
+      - name: Run Pinecone and RAG checks (mocked)
+        run: npm run test:pinecone
+
+      - name: Run live-data and follow-up regression checks (mocked)
+        run: npm run test:live-data
+
+      - name: Run news evidence and public-learning safety checks
+        run: npm run test:news-learning
+
+      - name: Run cross-user isolation security tests
+        run: npm run test:user-isolation
+
+      # Render may omit devDependencies; postinstall must still compile.
+      - name: Verify production-only install and build
+        run: npm ci --omit=dev && npm run typecheck && npm run build
+
+  # The private-memory lockdown migration is a security boundary: prove it still
+  # denies browser-role reads against a permissive-policy fixture. This is a
+  # real Postgres service, not a mock — the SQL is the artefact under test.
+  privacy-database:
+    name: Private-table RLS migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only-not-a-production-secret
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify lockdown against a permissive-policy fixture
+        run: |
+          set -o pipefail
+          cat scripts/rls-isolation-fixture.sql supabase/migrations/202611180001_private_memory_lockdown.sql scripts/rls-isolation-assertions.sql | docker exec -i ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1
