@@ -62,12 +62,22 @@ export function MessageMeta({
   const latency = formatResponseTime(responseTime);
   const degraded = (degradedLayers ?? []).filter(Boolean);
   const showDegraded = degraded.length > 0 && !dismissed;
-  // Document search is the one layer whose failure changes what the user should
-  // do next, so it gets its own wording rather than the generic strip.
+  /*
+   * Layers whose failure changes what the user should do next get their own
+   * wording rather than the generic strip.
+   *
+   * `identity` comes first: the backend could not check the sign-in, so it
+   * answered anonymously. Nothing is lost from the account, but this reply was
+   * written without the user's memory, documents or history — and without
+   * saying so it just looks like SOHAM forgot them.
+   */
+  const identityDegraded = degraded.includes('identity');
   const documentsFailed = degraded.includes('documents');
-  const degradedCopy = documentsFailed
-    ? 'Your documents could not be searched this time — this answer does not use them.'
-    : 'Some live data was unavailable — this answer may come from model knowledge.';
+  const degradedCopy = identityDegraded
+    ? "Your sign-in couldn't be verified just now, so this answer skipped your saved memory and history. Signing in again restores them."
+    : documentsFailed
+      ? 'Your documents could not be searched this time — this answer does not use them.'
+      : 'Some live data was unavailable — this answer may come from model knowledge.';
 
   // Nothing worth saying: no empty shells in the layout.
   if (tools.length === 0 && !showDegraded && !modelUsed && !latency) return null;
