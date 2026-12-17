@@ -8,7 +8,11 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { buildMemoryExtractPayload, readExtractedMemories } from './memory-extract-client';
+import {
+  buildDeviceMemoryExtractPayload,
+  buildMemoryExtractPayload,
+  readExtractedMemories,
+} from './memory-extract-client';
 
 describe('buildMemoryExtractPayload', () => {
   it('sends the field name the backend reads', () => {
@@ -36,6 +40,43 @@ describe('buildMemoryExtractPayload', () => {
       'assistantResponse',
       'userId',
     ]);
+  });
+});
+
+/**
+ * The device route (`POST /api/device/memory/extract`) is the anonymous half:
+ * the server extracts and returns, the browser keeps the result. It must never
+ * be handed an owner — the whole point is that there is no owner to name, and a
+ * uid in that body would be a claim nothing can check.
+ */
+describe('buildDeviceMemoryExtractPayload', () => {
+  it('carries no userId at all', () => {
+    const payload = buildDeviceMemoryExtractPayload('I like chai', 'Noted.');
+
+    expect(payload).toEqual({ userMessage: 'I like chai', assistantResponse: 'Noted.' });
+    expect(payload).not.toHaveProperty('userId');
+    expect(Object.keys(JSON.parse(JSON.stringify(payload)))).toEqual([
+      'userMessage',
+      'assistantResponse',
+    ]);
+  });
+
+  it('is read by the same response parser as the account route', () => {
+    // One reader for both halves: the route answers `{memories:[{content,category}]}`
+    // whether it stored them or not.
+    const memories = readExtractedMemories({
+      success: true,
+      scope: 'device',
+      stored: false,
+      memories: [{ content: 'Prefers Hindi answers', category: 'preference' }],
+    });
+
+    expect(memories).toEqual([{ content: 'Prefers Hindi answers', category: 'preference' }]);
+  });
+
+  it('reads nothing out of a failed extraction', () => {
+    expect(readExtractedMemories({ success: true, extracted: 0, memories: [] })).toEqual([]);
+    expect(readExtractedMemories(null)).toEqual([]);
   });
 });
 

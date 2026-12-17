@@ -167,7 +167,7 @@ function MemorySettingsCard({
   onSettingsChange: (s: Settings) => void;
   userId: string | undefined;
 }) {
-  const {memories, loading, saveMemory, toggleMemory, deleteMemory, clearAllMemories} =
+  const {memories, ownerId, scope, loading, saveMemory, toggleMemory, deleteMemory, clearAllMemories} =
     useUserMemory(userId);
   const [newText, setNewText]       = useState('');
   const [newCat, setNewCat]         = useState<DBMemoryEntry['category']>('fact');
@@ -177,9 +177,9 @@ function MemorySettingsCard({
 
   const handleAdd = async () => {
     const content = newText.trim();
-    if (!content || !userId) return;
+    if (!content || !ownerId) return;
     setAdding(true);
-    await saveMemory({userId, content, category: newCat, source: 'user', enabled: true});
+    await saveMemory({userId: ownerId, content, category: newCat, source: 'user', enabled: true});
     setNewText('');
     setAdding(false);
     inputRef.current?.focus();
@@ -197,7 +197,9 @@ function MemorySettingsCard({
             Memory
           </CardTitle>
           <CardDescription>
-            Facts SOHAM always knows about you. Injected into every message — keep entries short to save tokens.
+            {scope === 'device'
+              ? 'Facts SOHAM knows about you on this device. You are not signed in, so they stay in this browser — never uploaded, never tied to an account. Injected into every message; keep entries short to save tokens.'
+              : 'Facts SOHAM always knows about you. Injected into every message — keep entries short to save tokens.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -260,7 +262,7 @@ function MemorySettingsCard({
             <Button
               size="icon"
               className="h-10 w-10 shrink-0"
-              disabled={!newText.trim() || adding || !userId}
+              disabled={!newText.trim() || adding || !ownerId}
               onClick={handleAdd}
             >
               <Plus className="h-4 w-4" />

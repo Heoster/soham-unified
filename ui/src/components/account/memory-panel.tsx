@@ -64,7 +64,7 @@ interface MemoryPanelProps {
 }
 
 export function MemoryPanel({ userId, memoryEnabled, onMemoryEnabledChange }: MemoryPanelProps) {
-  const { memories, loading, saveMemory, toggleMemory, deleteMemory, clearAllMemories } =
+  const { memories, ownerId, scope, loading, saveMemory, toggleMemory, deleteMemory, clearAllMemories } =
     useUserMemory(userId);
 
   const [draft, setDraft] = useState('');
@@ -77,26 +77,24 @@ export function MemoryPanel({ userId, memoryEnabled, onMemoryEnabledChange }: Me
 
   const add = async () => {
     const content = draft.trim();
-    if (!content || !userId || saving) return;
+    if (!content || !ownerId || saving) return;
     setSaving(true);
     try {
-      await saveMemory({ userId, content, category, source: 'user', enabled: true });
+      await saveMemory({ userId: ownerId, content, category, source: 'user', enabled: true });
       setDraft('');
     } finally {
       setSaving(false);
     }
   };
 
-  if (!userId) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Memory</CardTitle>
-          <CardDescription>Sign in to review what SOHAM remembers.</CardDescription>
-        </CardHeader>
-      </Card>
-    );
-  }
+  /*
+   * No sign-in wall. A visitor the backend cannot verify still gets memory — it
+   * just lives on this device (`lib/device-memory.ts`), and this panel is where
+   * they can read, edit and delete it. What must not happen is the panel looking
+   * identical in both cases: "remembered" means something different when it is
+   * tied to an account, so the description says which.
+   */
+  const deviceScope = scope === 'device';
 
   return (
     <Card>
@@ -104,6 +102,11 @@ export function MemoryPanel({ userId, memoryEnabled, onMemoryEnabledChange }: Me
         <CardTitle className="flex items-center gap-2">
           <Brain className="h-5 w-5" aria-hidden="true" />
           Memory
+          {deviceScope && (
+            <Badge variant="outline" className="ml-1 rounded-full text-[11px]">
+              this device
+            </Badge>
+          )}
           {memories.length > 0 && (
             <Badge variant="secondary" className="ml-1 rounded-full text-[11px]">
               {enabledCount} of {memories.length} on
@@ -111,8 +114,9 @@ export function MemoryPanel({ userId, memoryEnabled, onMemoryEnabledChange }: Me
           )}
         </CardTitle>
         <CardDescription>
-          Facts SOHAM carries between chats. Stored in this browser only — never synced, never used
-          for ads.
+          {deviceScope
+            ? 'Facts SOHAM carries between chats on this device. You are not signed in, so they are stored in this browser only — never uploaded, never linked to an account.'
+            : 'Facts SOHAM carries between chats. Stored in this browser only — never synced, never used for ads.'}
         </CardDescription>
       </CardHeader>
 

@@ -38,6 +38,26 @@ export function buildMemoryExtractPayload(
   return { userMessage, assistantResponse, userId };
 }
 
+/**
+ * The device-only request: same fields, and **no `userId`**.
+ *
+ * A browser the backend cannot verify has no owner to name, and naming one it
+ * cannot prove is exactly what the private routes reject. The memories come
+ * back to be stored on the device (see `lib/device-memory.ts`), so the server
+ * never needs to know who asked.
+ */
+export interface DeviceMemoryExtractPayload {
+  userMessage: string;
+  assistantResponse: string;
+}
+
+export function buildDeviceMemoryExtractPayload(
+  userMessage: string,
+  assistantResponse: string,
+): DeviceMemoryExtractPayload {
+  return { userMessage, assistantResponse };
+}
+
 const LOCAL_CATEGORIES: readonly LocalMemoryCategory[] = ['preference', 'fact', 'context', 'skill'];
 
 /** Upper bound on memories mirrored locally from one turn. */

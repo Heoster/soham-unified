@@ -218,8 +218,14 @@ async function streamFromBackend(
    * a staged cutover and why the flag defaults to off — dropping the block early
    * makes every user's assistant forget them, silently.
    */
+  /*
+   * Device memory is sent even after the server takes over owner-scoped memory:
+   * an unverified browser has no server-side owner at all, so the trailer is the
+   * only route its memory has to the prompt. A signed-in user keeps the staged
+   * cutover in `memory-context.ts`.
+   */
   const memoryTrailer =
-    memoryBlock && !serverSuppliesMemoryContext() ? memoryBlock : undefined;
+    memoryBlock && (!userId || !serverSuppliesMemoryContext()) ? memoryBlock : undefined;
 
   const messageWithClock = memoryTrailer
     ? `${message}\n\n${sohamTimeContext()}\n\n${memoryTrailer}`
@@ -859,6 +865,42 @@ export function ChatPanel({
          * and the backend checks it against the token — sending it is a claim,
          * the token is the proof.
          */
+        /*
+         * Without an account there is no owner for the server to scope memory to,
+         * so extraction happens through the device route: the backend extracts
+         * and returns, this browser keeps the result. Nothing is stored
+         * server-side, and the memory never leaves this device.
+         *
+         * `memoryEnabled === false` means the user switched memory off; nothing
+         * is extracted at all in that case.
+         */
+        if (!user?.uid && finalContent && settingsRef.current.memoryEnabled !== false) {
+          void (async () => {
+            try {
+              const {sohamFetch: deviceFetch} = await import('@/lib/soham-fetch');
+              const {buildDeviceMemoryExtractPayload, readExtractedMemories} = await import(
+                '@/lib/memory-extract-client'
+              );
+              const {storeDeviceMemories} = await import('@/lib/device-memory');
+              const response = await deviceFetch('/device/memory/extract', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(buildDeviceMemoryExtractPayload(messageContent, finalContent)),
+              });
+              const extracted = readExtractedMemories(await response.json());
+              if (extracted.length === 0) return;
+              const stored = await storeDeviceMemories(extracted);
+              if (stored > 0) {
+                // The panel reads this on its next mount; nothing else needs to
+                // know. Logged without content — memory is private.
+                console.info(`[Memory] Kept ${stored} memories on this device`);
+              }
+            } catch {
+              // A failed extraction must never cost the reply that already landed.
+            }
+          })();
+        }
+
         if (user.uid && finalContent) {
           const {sohamFetch: memoryFetch} = await import('@/lib/soham-fetch');
           const {buildMemoryExtractPayload, readExtractedMemories} = await import(

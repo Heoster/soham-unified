@@ -152,6 +152,50 @@ is unit-tested against it.
 - Called asynchronously after response is sent (non-blocking)
 - Extracts and stores memories in background
 
+### Anonymous visitors — memory on the device
+
+Memory is owner-scoped, and an owner is proven by a signed ID token. With no
+signed-in user the backend has no owner, so it reads no memory and writes none —
+which used to mean the assistant greeted a returning visitor as a stranger on
+every visit.
+
+The fix is **device memory**, not a server-issued anonymous id. A server id
+would be a row in a shared store that could be handed to the wrong person, and
+it would turn "we could not verify you" into "we are profiling an unverified
+person".
+
+What happens instead:
+
+| step | where | what is stored |
+|---|---|---|
+| identity | browser | `soham.device-id` in `localStorage` — never uploaded, only used as a key (`lib/device-identity.ts`) |
+| extraction | server, transient | `POST /api/device/memory/extract` extracts and returns; the handler has no storage call at all (`server/routes/memory/device-extract.ts`) |
+| storage | browser | IndexedDB `memories` store, owner `device:<id>` (`lib/device-memory.ts`) |
+| recall | browser → prompt | the same compact `USER_MEMORY` trailer signed-in users use, stripped by the backend before tools or storage (`hooks/use-user-memory.ts`) |
+
+Consequences, all intended:
+
+- memory never appears in Supabase and never leaves the phone/browser it was
+  created on — clearing site data erases it, and it does not follow the user to
+  another device;
+- a signed-in user's memory (keyed by uid) and a device's memory (keyed by
+  `device:…`) never merge: `memoryOwnerFor()` returns exactly one of them, and
+  `storeDeviceMemories()` refuses any owner that is not a device;
+- the trailer is still sent after the server takes over owner-scoped context
+  (`NEXT_PUBLIC_SERVER_SUPPLIES_MEMORY`), because an unverified browser has no
+  server-side owner for the server to supply;
+- the Memory panel and the Settings card show a **this device** badge and say so
+  in words — a person should know whether "SOHAM remembers" is tied to their
+  account or to this browser;
+- `SOHAM_DEVICE_MEMORY_DISABLED=1` switches extraction off server-side; with
+  memory disabled in Settings, nothing is extracted at all.
+
+`POST /api/device/memory/extract` is deliberately **not** under `/api/memory`:
+that prefix refuses unauthenticated callers, and that refusal is correct. This
+route reads no owner-scoped data, so it neither borrows that gate nor weakens
+it — a `userId` in the body is ignored, and a claim sent without a token is
+still refused by the identity middleware.
+
 ## Memory Categories
 
 | Category | Description | Examples |
