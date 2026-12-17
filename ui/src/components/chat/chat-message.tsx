@@ -395,7 +395,7 @@ function ChatMessageView({
     // Saved replies still get widgets even when the intent was not stored
     // (chats written before this feature), read from the reply itself.
     if (!message.widgetIntent && !isStreaming) {
-      return widgetsForStoredMessage(message.content, message.imageUrl);
+      return widgetsForStoredMessage(message.content, message.imageUrl, message.news);
     }
 
     // During streaming, a code request shows its widget as soon as the first
@@ -411,8 +411,9 @@ function ChatMessageView({
         ? {source: message.clockSync.source, offsetMs: message.clockSync.offsetMs, syncedAt: message.clockSync.syncedAt, timezoneLabel: 'IST'}
         : null,
       imageUrl: message.imageUrl,
+      news: message.news,
     });
-  }, [isAssistant, isStreaming, message.widgetIntent, message.clockSync, message.imageUrl, message.content, livePrimary]);
+  }, [isAssistant, isStreaming, message.widgetIntent, message.clockSync, message.imageUrl, message.news, message.content, livePrimary]);
 
   /**
    * The video card for this message, rebuilt from what was stored with it.

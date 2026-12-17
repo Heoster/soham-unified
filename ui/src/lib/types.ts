@@ -57,6 +57,14 @@ export type Message = {
    * `play_video` entries are dropped on arrival — the play card covers those.
    */
   sources?: MessageSource[];
+  /**
+   * Headline cards behind a news answer, from the `news` SSE event.
+   *
+   * Separate from `sources` on purpose: citations are links, headlines carry a
+   * publisher and a publication time, and only some turns have them. Re-checked
+   * on the way in and on the way out of IndexedDB (see lib/chat-news.ts).
+   */
+  news?: MessageNews;
   /** Tools the agent ran this turn (from `done.agentTools`). */
   agentTools?: string[];
   /** Latency for the turn, verbatim from `done.responseTime` (e.g. "8123ms"). */
@@ -75,6 +83,24 @@ export type Message = {
 };
 
 /** One citation on a reply. Mirrors the backend's `sources[]` entry. */
+/** One headline card: what was published, by whom, and when. */
+export type MessageNewsItem = {
+  title: string;
+  url: string;
+  /** Publication hostname without `www.`, e.g. `thehindu.com`. */
+  publisher?: string;
+  /** Publication time in epoch ms. Absent when the provider gave none. */
+  publishedAt?: number;
+};
+
+/** The `news` payload of one turn (see server `core/news-digest.ts`). */
+export type MessageNews = {
+  query?: string;
+  /** ISO timestamp of when the digest was assembled. */
+  fetchedAt?: string;
+  items: MessageNewsItem[];
+};
+
 export type MessageSource = {
   title: string;
   url: string;

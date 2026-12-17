@@ -1,7 +1,8 @@
 'use client';
 
-import {type Chat, type Settings, type Message, type MessageAttachment, type MessageSource} from '@/lib/types';
+import {type Chat, type Settings, type Message, type MessageAttachment, type MessageSource, type MessageNews} from '@/lib/types';
 import {readSources} from '@/lib/chat-sources';
+import {readNews} from '@/lib/chat-news';
 import {ChatInput} from '@/components/chat/chat-input';
 import {ChatMessages} from '@/components/chat/chat-messages';
 import {StarterPrompts} from '@/components/chat/example-prompts';
@@ -59,6 +60,7 @@ interface ChatPanelProps {
         | 'video'
         | 'videoSearch'
         | 'sources'
+        | 'news'
         | 'agentTools'
         | 'responseTime'
         | 'degradedLayers'
@@ -75,7 +77,7 @@ interface ChatPanelProps {
 
 // ── SSE event types ────────────────────────────────────────────────────────────
 interface SSEEvent {
-  type: 'status' | 'token' | 'done' | 'error' | 'image' | 'play' | 'sources' | 'tools';
+  type: 'status' | 'token' | 'done' | 'error' | 'image' | 'play' | 'sources' | 'news' | 'tools';
   text?: string;
   url?: string;
   provider?: string;
@@ -84,6 +86,8 @@ interface SSEEvent {
   responseTime?: string;
   /** `sources` event — research URLs behind the answer. */
   sources?: Array<{title?: string; url?: string; tool?: string}>;
+  /** `news` event — structured headlines (see server core/news-digest.ts). */
+  news?: unknown;
   /** `tools` event — Groq builtin tool names (strings, not research URLs). */
   toolsUsed?: Array<{tool?: string; ok?: boolean; output?: string; data?: Record<string, unknown>}> | string[];
   /** `done` — tools the agent ran, and which planner chose them. */
@@ -195,6 +199,7 @@ async function streamFromBackend(
   imageText?: string;
   video?: VideoPlayback | null;
   sources?: MessageSource[];
+  news?: MessageNews;
   agentTools?: string[];
   responseTime?: string;
   degradedLayers?: string[];
@@ -213,8 +218,14 @@ async function streamFromBackend(
    * a staged cutover and why the flag defaults to off — dropping the block early
    * makes every user's assistant forget them, silently.
    */
+  /*
+   * Device memory is sent even after the server takes over owner-scoped memory:
+   * an unverified browser has no server-side owner at all, so the trailer is the
+   * only route its memory has to the prompt. A signed-in user keeps the staged
+   * cutover in `memory-context.ts`.
+   */
   const memoryTrailer =
-    memoryBlock && !serverSuppliesMemoryContext() ? memoryBlock : undefined;
+    memoryBlock && (!userId || !serverSuppliesMemoryContext()) ? memoryBlock : undefined;
 
   const messageWithClock = memoryTrailer
     ? `${message}\n\n${sohamTimeContext()}\n\n${memoryTrailer}`
@@ -294,6 +305,9 @@ async function streamFromBackend(
   // Sources arrive once per turn, before tokens. Kept even if an `error`
   // follows, so a partial answer still shows where it came from.
   let sources: MessageSource[] = [];
+  // Headlines arrive once per turn, like sources. Kept separately because they
+  // are rendered differently (cards with a publisher and an age, not links).
+  let news: MessageNews | null = null;
 
   try {
     while (true) {
@@ -329,6 +343,13 @@ async function streamFromBackend(
               // capped by the backend, re-checked in readSources.
               const read = readSources(event.sources);
               if (read.length) sources = read;
+              break;
+            }
+            case 'news': {
+              // {type:'news', news:{query, fetchedAt, items:[{title,url,publisher,publishedAt}]}}
+              // Re-checked by readNews: a malformed row must not reach the DOM.
+              const read = readNews(event.news);
+              if (read) news = read;
               break;
             }
             case 'tools':
@@ -396,7 +417,7 @@ async function streamFromBackend(
               }
               break;
             case 'error':
-              return {error: event.text ?? 'Unknown error', sources, ...meta};
+              return {error: event.text ?? 'Unknown error', sources, news: news ?? undefined, ...meta};
           }
         } catch {
           // malformed chunk — skip
@@ -407,7 +428,7 @@ async function streamFromBackend(
     reader.releaseLock();
   }
 
-  return {...meta, video, sources: sources.length ? sources : undefined};
+  return {...meta, video, sources: sources.length ? sources : undefined, news: news ?? undefined};
 }
 
 /**
@@ -721,6 +742,7 @@ export function ChatPanel({
             // Keep whatever sources did arrive: the partial answer may already
             // be on screen, and its citations are still true.
             sources: result.sources?.length ? result.sources : undefined,
+            news: result.news?.items.length ? result.news : undefined,
             failed: true,
           });
           finalizeMessage(chat.id, placeholderId);
@@ -775,6 +797,7 @@ export function ChatPanel({
         // on the message.
         const metaPatch = {
           sources: result.sources?.length ? result.sources : undefined,
+          news: result.news?.items.length ? result.news : undefined,
           agentTools: result.agentTools?.length ? result.agentTools : undefined,
           responseTime: result.responseTime,
           degradedLayers: result.degradedLayers?.length ? result.degradedLayers : undefined,
@@ -842,6 +865,42 @@ export function ChatPanel({
          * and the backend checks it against the token — sending it is a claim,
          * the token is the proof.
          */
+        /*
+         * Without an account there is no owner for the server to scope memory to,
+         * so extraction happens through the device route: the backend extracts
+         * and returns, this browser keeps the result. Nothing is stored
+         * server-side, and the memory never leaves this device.
+         *
+         * `memoryEnabled === false` means the user switched memory off; nothing
+         * is extracted at all in that case.
+         */
+        if (!user?.uid && finalContent && settingsRef.current.memoryEnabled !== false) {
+          void (async () => {
+            try {
+              const {sohamFetch: deviceFetch} = await import('@/lib/soham-fetch');
+              const {buildDeviceMemoryExtractPayload, readExtractedMemories} = await import(
+                '@/lib/memory-extract-client'
+              );
+              const {storeDeviceMemories} = await import('@/lib/device-memory');
+              const response = await deviceFetch('/device/memory/extract', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(buildDeviceMemoryExtractPayload(messageContent, finalContent)),
+              });
+              const extracted = readExtractedMemories(await response.json());
+              if (extracted.length === 0) return;
+              const stored = await storeDeviceMemories(extracted);
+              if (stored > 0) {
+                // The panel reads this on its next mount; nothing else needs to
+                // know. Logged without content — memory is private.
+                console.info(`[Memory] Kept ${stored} memories on this device`);
+              }
+            } catch {
+              // A failed extraction must never cost the reply that already landed.
+            }
+          })();
+        }
+
         if (user.uid && finalContent) {
           const {sohamFetch: memoryFetch} = await import('@/lib/soham-fetch');
           const {buildMemoryExtractPayload, readExtractedMemories} = await import(
