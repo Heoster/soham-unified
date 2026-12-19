@@ -72,4 +72,15 @@ GitHub Actions runs `npm ci`, TypeScript typechecking, the production build, the
 - **Smart fallback** (`routing/smart-fallback.ts`): cross-provider fallback, model circuit breakers, context checks, and safe streaming failover (only before output starts).
 - **Memory** (`memory/`): Supabase history and semantic retrieval.
 
+### Turn latency
+
+A chat turn reads history **once**. Both chat routes load the last 12 rows before
+planning (the planner needs the conversation), then hand them to
+`buildSohamPromptContext`; that function reuses the supplied turns and only reads
+`chat_history` itself when a caller supplied none. Before this, every turn paid
+two Supabase round trips for the same rows and put the same conversation in the
+prompt twice. The context layers themselves were already fetched concurrently
+(`Promise.allSettled` in `core/orchestrator.ts`), so a slow layer degrades
+instead of serialising the turn.
+
 The Google Gemini adapter supports multimodal messages and base64 image/PDF data URIs. Cloudflare Workers AI image generation uses the documented FLUX.1 schnell model and is disabled by default; set `ENABLE_CLOUDFLARE_IMAGE_AI=true` to opt in. Text and image gates are independent. Cloudflare currently documents 10,000 Neurons/day at no charge across Workers AI, with paid usage beyond that allocation on Workers Paid; check the dashboard and current pricing because this is an account-wide quota, not a SOHAM billing cap. Image cost depends on tiles and inference steps.
