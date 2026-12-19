@@ -201,6 +201,20 @@ export async function buildSohamPromptContext(input: {
     || queryAnalysis.queryType === 'realtime'
   );
 
+  /*
+   * The caller has usually already loaded this history — both chat routes fetch
+   * it before planning (`loadCrossDeviceHistory(userId, 12)`) because the
+   * planner needs it. Re-fetching here cost a second Supabase round trip on
+   * every single turn and put the same rows in the prompt twice. When the
+   * caller supplies turns, they are the source of truth; only a caller that
+   * supplied none falls back to reading the table itself.
+   */
+  const suppliedHistory = historyForTools.slice(-6);
+  const historySource$: Promise<typeof suppliedHistory> =
+    suppliedHistory.length > 0
+      ? Promise.resolve(suppliedHistory)
+      : loadCrossDeviceHistory(userId, 6);
+
   // ── Parallel fetch all layers — allSettled so one failure doesn't kill all ─
   const [
     agentRun$,
@@ -215,7 +229,7 @@ export async function buildSohamPromptContext(input: {
   ] = await Promise.allSettled([
     runSohamAgent(userMessage, historyForTools, { plan: input.agentPlan, userId }),
     queryRagContext(userId, userMessage, 5),
-    loadCrossDeviceHistory(userId, 6),
+    historySource$,
     searchLongTermMemories(userId, userMessage),
     userId ? profileService.getProfile(userId) : Promise.resolve(null),
     Promise.resolve([]), // Quarantined shared knowledge: may contain another user’s data.
