@@ -5,7 +5,9 @@ in percentages**, and **ten complete colour systems** that could replace it —
 each with its own share spread, its own story, and every legibility pair asserted
 in code (`ui/src/lib/brand-palettes.test.ts`).
 
-Live version: `/preview/palette`.
+The hexes and shares live in `ui/src/lib/brand-palettes.ts`; the ratios below are
+computed from them, and `brand-palettes.test.ts` fails the build if any pair
+drops under its floor.
 
 ---
 

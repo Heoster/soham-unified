@@ -18,10 +18,9 @@ ui/
 │   │   │   ├── generate-image/          ← Image generation
 │   │   │   └── ...                      ← All other API routes
 │   │   ├── chat/           ← Chat page (production surface)
-│   │   ├── preview/        ← Preview surface: Astryx anatomy + Tegaki ink (noindex)
 │   │   ├── documentation/  ← 20 doc pages
 │   │   └── ...             ← All 26 pages
-│   ├── components/         ← All UI components (preview/ holds the ink surface)
+│   ├── components/         ← All UI components
 │   ├── hooks/              ← React hooks (auth, settings, memory, chat history)
 │   ├── lib/
 │   │   ├── server-client.ts  ← Typed client for Express backend
