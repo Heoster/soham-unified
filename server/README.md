@@ -67,6 +67,8 @@ GitHub Actions runs `npm ci`, TypeScript typechecking, the production build, the
 | `/api/device/memory/turn` | `POST` | Extract + merge a finished turn, return the list for the browser to keep |
 | `/api/device/memory/session` | `DELETE` | Forget this session's scratchpad (`X-Session-Key`) |
 | `/api/device/memory/extract` | `POST` | Extract-only variant used by anonymous browsers |
+| `/api/agent/model` | `POST` | One completion for the in-browser agent console's hosted tier — no memory writes, hard caps (`routes/agent-model.ts`) |
+| `/api/agent/models` | `GET` | Which hosted models the agent console may use |
 
 ## Architecture
 

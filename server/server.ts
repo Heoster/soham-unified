@@ -65,6 +65,7 @@ import { ttsHandler } from './routes/voice/tts';
 import { transcribeHandler } from './routes/voice/transcribe';
 import { extractMemoriesHandler } from './routes/memory/extract';
 import { extractDeviceMemoriesHandler } from './routes/memory/device-extract';
+import { agentModelHandler, agentModelsHandler } from './routes/agent-model';
 import {
   recallDeviceMemoriesHandler,
   finishDeviceTurnHandler,
@@ -284,6 +285,17 @@ app.post('/api/memory/extract',                extractMemoriesHandler);
 app.post('/api/device/memory/extract',         withTimeout(extractDeviceMemoriesHandler, 30_000));
 
 /*
+ * Model-only endpoints for the in-browser agent harness (a private surface).
+ *
+ * One prompt in, one completion out — deliberately without orchestration: the
+ * harness has its own planner, tools and memory, and wrapping every step in the
+ * chat pipeline would triple latency and record a hundred conversations per run.
+ * See routes/agent-model.ts for the reasoning and the caps.
+ */
+app.post('/api/agent/model',  withTimeout(agentModelHandler, 60_000));
+app.get('/api/agent/models',  withTimeout(agentModelsHandler, 15_000));
+
+/*
  * Device memory — the routes that carry a browser's memory to the model.
  *
  * None of these stores anything: the facts arrive in the request and the answer
@@ -322,6 +334,7 @@ const knownPaths = new Set([
   '/api/voice/tts', '/api/voice/transcribe',
   '/api/memory/extract', '/api/device/memory/extract',
   '/api/device/memory/recall', '/api/device/memory/turn', '/api/device/memory/session',
+  '/api/agent/model', '/api/agent/models',
   '/api/memory/knowledge',
   '/api/memory/knowledge/search', '/api/memory/knowledge/correction',
   '/api/memory/knowledge/suggestion',
