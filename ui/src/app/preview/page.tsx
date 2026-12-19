@@ -108,6 +108,13 @@ export default function PreviewLandingPage() {
             Open the preview chat
             <ArrowRight className="h-4 w-4" />
           </Link>
+          <Link
+            href="/preview/palette"
+            className="inline-flex items-center gap-2 rounded-xl border border-border/80 px-4 py-2.5 text-sm text-foreground transition hover:bg-muted"
+          >
+            <Sparkles className="h-4 w-4" />
+            Ten brand palettes
+          </Link>
           <a
             href="https://astryx.atmeta.com/components/ChatComposer"
             target="_blank"
