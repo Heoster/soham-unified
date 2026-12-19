@@ -66,7 +66,21 @@ const SECURITY_HEADERS: Record<string, string> = {
     // pulls firebase-app-compat.js and firebase-messaging-compat.js from there
     // with importScripts. Without it the worker throws on load, registration
     // fails, and getToken() reports failed-service-worker-registration.
-    withVercelToolbar("script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://va.vercel-scripts.com https://apis.google.com https://accounts.google.com https://www.gstatic.com https://pagead2.googlesyndication.com https://fundingchoicesmessages.google.com https://*.adtrafficquality.google"),
+    /*
+     * AdSense, again — but this list is the one that made Auto Ads fail.
+     *
+     * Auto Ads does not stop at the loader. It pulls slot-selection code from
+     * `adservice.google.com`, creatives and the tag itself from
+     * `*.googlesyndication.com` (`tpc.`, `securepubads.`), and its own
+     * consent/measurement shims from `googleads.g.doubleclick.net`. With only
+     * `pagead2` allowed, the loader fetched, then every subresource it needed was
+     * refused — which in the console looks like a blocked script and in the
+     * AdSense dashboard looks like an account serving no ads.
+     *
+     * Wildcards where Google rotates hostnames: hardcoding today's numbered
+     * endpoints is how this breaks again next quarter.
+     */
+    withVercelToolbar("script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://va.vercel-scripts.com https://apis.google.com https://accounts.google.com https://www.gstatic.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://googleads.g.doubleclick.net https://*.doubleclick.net https://adservice.google.com https://tpc.googlesyndication.com https://fundingchoicesmessages.google.com https://*.adtrafficquality.google https://www.google.com"),
     // Styles: self + inline (needed for Tailwind) + Google Fonts
     withVercelToolbar("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com"),
     // Fonts
@@ -85,7 +99,7 @@ const SECURITY_HEADERS: Record<string, string> = {
      * base64 `data:` URLs, which the `data:` source already covers.
      */
     withVercelToolbar(
-      "img-src 'self' data: blob: https://*.supabase.co https://*.googleapis.com https://*.googleusercontent.com https://soham-ai.vercel.app https://lh3.googleusercontent.com https://i.ytimg.com https://img.youtube.com https://image.pollinations.ai https://pagead2.googlesyndication.com https://*.g.doubleclick.net"
+      "img-src 'self' data: blob: https://*.supabase.co https://*.googleapis.com https://*.googleusercontent.com https://soham-ai.vercel.app https://lh3.googleusercontent.com https://i.ytimg.com https://img.youtube.com https://image.pollinations.ai https://pagead2.googlesyndication.com https://*.googlesyndication.com https://*.g.doubleclick.net https://*.google.com"
     ),
     // Media (audio/video)
     "media-src 'self' blob: data:",
@@ -124,6 +138,14 @@ const SECURITY_HEADERS: Record<string, string> = {
       'https://fundingchoicesmessages.google.com',
       'https://*.googlesyndication.com',
       /*
+       * Auto Ads asks `adservice.google.com` which slots to select, and posts
+       * click/measurement pings to `*.doubleclick.net`. Both were missing, and
+       * a blocked selection call is indistinguishable from "no ads available".
+       */
+      'https://adservice.google.com',
+      'https://*.doubleclick.net',
+      'https://www.google.com',
+      /*
        * Traffic-quality (SODAR) verification. AdSense calls
        * `ep1.adtrafficquality.google/getconfig/sodar` on page view to check the
        * visit is not invalid traffic; when that beacon is blocked the
@@ -141,7 +163,7 @@ const SECURITY_HEADERS: Record<string, string> = {
     // Frames — Firebase Auth uses iframes for Google Sign-In, and chat replies
     // play YouTube videos inline (privacy-enhanced embeds: youtube-nocookie).
     withVercelToolbar(
-      "frame-src https://accounts.google.com https://*.firebaseapp.com https://www.youtube-nocookie.com https://www.youtube.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://fundingchoicesmessages.google.com https://*.adtrafficquality.google"
+      "frame-src https://accounts.google.com https://*.firebaseapp.com https://www.youtube-nocookie.com https://www.youtube.com https://googleads.g.doubleclick.net https://*.doubleclick.net https://tpc.googlesyndication.com https://*.googlesyndication.com https://fundingchoicesmessages.google.com https://www.google.com https://*.adtrafficquality.google"
     ),
     // Object/embed
     "object-src 'none'",

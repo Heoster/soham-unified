@@ -1,5 +1,12 @@
 import { loadCrossDeviceHistory } from '../memory/agent-memory';
 import { historyContent } from '../utils/followup-context';
+import {
+  buildClientHistoryBlock,
+  sanitizeClientHistory,
+  sanitizeClientMemories,
+  shouldUseClientHistory,
+} from '../memory/client-memory';
+import { isValidSessionKey, recallSessionMemory, rememberForSession } from '../memory/session-memory';
 /**
  * Chat Handler — Express implementation
  * POST /api/chat
@@ -56,11 +63,40 @@ export async function chatHandler(req: Request, res: Response): Promise<void> {
     }
 
     // ── Convert history ─────────────────────────────────────────────────────
-    const history = await loadCrossDeviceHistory(userId, 12);
-    const convertedHistory = history.map((msg: any) => ({
-      role: msg.role === 'assistant' ? 'model' as const : 'user' as const,
-      content: historyContent(msg),
-    }));
+    // Verified users read the authoritative record; everyone else uses the
+    // conversation the browser sent, which is the only copy that exists.
+    const serverHistory = await loadCrossDeviceHistory(userId, 12);
+
+    // One gate, one decision — same rule as the streaming route.
+    const clientTurns = shouldUseClientHistory(
+      userId,
+      serverHistory.length,
+      Boolean(req.identityDegraded),
+    )
+      ? sanitizeClientHistory((req.body ?? {}).history)
+      : [];
+
+    const convertedHistory = serverHistory.length > 0
+      ? serverHistory.map((msg: any) => ({
+          role: msg.role === 'assistant' ? 'model' as const : 'user' as const,
+          content: historyContent(msg),
+        }))
+      : clientTurns.map(turn => ({
+          role: turn.role === 'assistant' ? 'model' as const : 'user' as const,
+          content: turn.content,
+        }));
+
+    const rawSessionKey = req.headers['x-session-key'];
+    const sessionKey = Array.isArray(rawSessionKey) ? rawSessionKey[0] : rawSessionKey;
+    const hasSessionKey = isValidSessionKey(sessionKey);
+
+    const deviceMemory = sanitizeClientMemories((req.body ?? {}).memory).memories;
+    const clientMemory = deviceMemory.length > 0
+      ? deviceMemory
+      : hasSessionKey
+        ? recallSessionMemory(sessionKey)
+        : [];
+    const clientHistoryBlock = buildClientHistoryBlock(clientTurns);
 
     // Frontend appends a SOHAM_CLOCK block; strip it for intent routing and
     // memory writes. The model prompt keeps it (it needs the time).
@@ -145,7 +181,7 @@ export async function chatHandler(req: Request, res: Response): Promise<void> {
 
     // ── Build system prompt + orchestrated context ──────────────────────────
     const systemPrompt = buildSystemPrompt(settings.tone || 'helpful', settings.technicalLevel || 'intermediate');
-    const agentContext = await buildSohamPromptContext({ message, history: convertedHistory, userId, agentPlan });
+    const agentContext = await buildSohamPromptContext({ message, history: convertedHistory, userId, agentPlan, clientMemory, clientHistoryBlock });
 
     // ── Routing ─────────────────────────────────────────────────────────────
     // In Auto mode: resolve the best model per intent.
@@ -235,12 +271,16 @@ export async function chatHandler(req: Request, res: Response): Promise<void> {
       metadata: { toolsUsed: [...agentContext.toolsUsed.map((t: any) => t.tool), ...(result.response.toolsUsed ?? []), ...(rescuedTool ? [rescuedTool.tool] : [])], modelUsed: finalModelUsed },
     }).catch(() => {});
     if (agentContext.agentMemoryExtract !== false) extractLongTermMemoriesAsync(userId, userMessage, responseText);
+    // Warm the session scratchpad for clients that never call /device/memory/turn.
+    if (hasSessionKey && clientMemory.length > 0) rememberForSession(sessionKey, clientMemory);
     triggerAutoLearnAsync({
       userMessage,
       assistantMessage: responseText,
       toolResults: rescuedTool ? [...agentContext.toolsUsed, rescuedTool as any] : agentContext.toolsUsed,
       modelUsed: finalModelUsed,
-      previousAssistantMessage: history.length > 0 ? history[history.length - 1]?.content : undefined,
+      previousAssistantMessage: convertedHistory.length > 0
+        ? convertedHistory[convertedHistory.length - 1]?.content
+        : undefined,
     });
 
     // Flattened, deduped research sources (same payload shape as the SSE

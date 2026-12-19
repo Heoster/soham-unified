@@ -21,6 +21,8 @@ import {
   MANUAL_UNITS_ENABLED,
   EXCLUDED_PREFIXES,
   isAdEligiblePath,
+  shouldRequestChatAd,
+  type ChatAdGate,
 } from './adsense';
 
 describe('AdSense configuration', () => {
@@ -102,5 +104,50 @@ describe('isAdEligiblePath', () => {
 
   it('is safe on empty input', () => {
     expect(isAdEligiblePath('')).toBe(false);
+  });
+});
+
+describe('shouldRequestChatAd', () => {
+  /** Every gate open: the only state in which an ad may be requested. */
+  const open: ChatAdGate = {
+    adsEnabled: true,
+    unitsEnabled: true,
+    consent: 'granted',
+    eligiblePath: true,
+    visible: true,
+    paused: false,
+  };
+
+  it('requests an ad when every gate is open', () => {
+    expect(shouldRequestChatAd(open)).toBe(true);
+  });
+
+  it('refuses while an answer is streaming', () => {
+    /*
+     * The regression this locks down: the unit used to be pushed as soon as the
+     * message list rendered, i.e. mid-answer, which reflows the container
+     * AdSense measures and can push twice on the same element.
+     */
+    expect(shouldRequestChatAd({...open, paused: true})).toBe(false);
+  });
+
+  it('refuses until the reader has scrolled to it', () => {
+    expect(shouldRequestChatAd({...open, visible: false})).toBe(false);
+  });
+
+  it('refuses without consent, including "not asked yet"', () => {
+    expect(shouldRequestChatAd({...open, consent: 'denied'})).toBe(false);
+    expect(shouldRequestChatAd({...open, consent: 'unset'})).toBe(false);
+    expect(shouldRequestChatAd({...open, consent: null})).toBe(false);
+  });
+
+  it('refuses when there is no unit to request', () => {
+    // An unattributed <ins> renders an empty box, which is worse than no ad.
+    expect(shouldRequestChatAd({...open, unitsEnabled: false})).toBe(false);
+    expect(shouldRequestChatAd({...open, adsEnabled: false})).toBe(false);
+  });
+
+  it('refuses on a route that must not carry ads', () => {
+    expect(shouldRequestChatAd({...open, eligiblePath: false})).toBe(false);
   });
 });

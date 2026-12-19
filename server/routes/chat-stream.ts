@@ -1,5 +1,12 @@
 import { loadCrossDeviceHistory } from '../memory/agent-memory';
 import { historyContent } from '../utils/followup-context';
+import {
+  buildClientHistoryBlock,
+  sanitizeClientHistory,
+  sanitizeClientMemories,
+  shouldUseClientHistory,
+} from '../memory/client-memory';
+import { isValidSessionKey, recallSessionMemory, rememberForSession } from '../memory/session-memory';
 /**
  * POST /api/chat/stream
  * ─────────────────────────────────────────────────────────────────────────────
@@ -57,8 +64,33 @@ function sseEnd(res: Response): void {
 
 export async function chatStreamHandler(req: Request, res: Response): Promise<void> {
   const startTime = Date.now();
-  const { message, settings = {} } = req.body;
+  const {
+    message,
+    settings = {},
+    /*
+     * Conversation and memory now arrive as structure, not as text glued onto
+     * the message.
+     *
+     * The old trailer (`USER_MEMORY\npref: …`) was stripped before the prompt
+     * on purpose — unverifiable text pretending to be context — which meant a
+     * browser's memory reached the model never. Both fields below are bounded,
+     * sanitised and composed server-side (see `memory/client-memory.ts`), and
+     * neither is ever stored.
+     */
+    history: rawClientHistory,
+    memory: rawClientMemory,
+  } = req.body;
   const userId = req.verifiedUserId;
+
+  /*
+   * The session scratchpad: a client-held secret naming a short-lived, in-process
+   * set of facts. It is the fallback for the case where a browser cannot send
+   * its memory (a second tab, a reload mid-turn, storage blocked) and the
+   * reason a conversation does not go blank halfway through.
+   */
+  const rawSessionKey = req.headers['x-session-key'];
+  const sessionKey = Array.isArray(rawSessionKey) ? rawSessionKey[0] : rawSessionKey;
+  const hasSessionKey = isValidSessionKey(sessionKey);
 
   // ── Validation ──────────────────────────────────────────────────────────────
   if (!message || typeof message !== 'string' || !message.trim()) {
@@ -104,11 +136,55 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
   }, 2000);
 
   try {
-    const history = await loadCrossDeviceHistory(userId, 12);
-    const convertedHistory = history.map((msg: any) => ({
-      role: msg.role === 'assistant' ? 'model' as const : 'user' as const,
-      content: historyContent(msg),
-    }));
+    /*
+     * Two sources, one conversation.
+     *
+     * Verified users get their history from server storage — that is the
+     * authoritative record and it is what makes cross-device sync work. When
+     * there is no verified owner (anonymous, or an unverifiable sign-in) the
+     * browser's copy is used instead: it is the *only* copy that exists, and
+     * refusing to read it is what made the assistant forget a name stated two
+     * messages earlier.
+     */
+    const serverHistory = await loadCrossDeviceHistory(userId, 12);
+
+    /*
+     * The single gate for "may this browser's conversation be used?".
+     *
+     * Everything downstream — model history, the prompt's conversation block,
+     * intent detection — reads the result of this one decision, so there is no
+     * second place for the rule to drift.
+     */
+    const clientTurns = shouldUseClientHistory(
+      userId,
+      serverHistory.length,
+      Boolean(req.identityDegraded),
+    )
+      ? sanitizeClientHistory(rawClientHistory)
+      : [];
+
+    const convertedHistory = serverHistory.length > 0
+      ? serverHistory.map((msg: any) => ({
+          role: msg.role === 'assistant' ? 'model' as const : 'user' as const,
+          content: historyContent(msg),
+        }))
+      : clientTurns.map(turn => ({
+          role: turn.role === 'assistant' ? 'model' as const : 'user' as const,
+          content: turn.content,
+        }));
+
+    /*
+     * Memory the request brought, or — if it brought none — what this session
+     * has already been told. Ranked against the current message, capped, and
+     * framed by the server before it is allowed near the prompt.
+     */
+    const deviceMemory = sanitizeClientMemories(rawClientMemory).memories;
+    const clientMemory = deviceMemory.length > 0
+      ? deviceMemory
+      : hasSessionKey
+        ? recallSessionMemory(sessionKey)
+        : [];
+    const clientHistoryBlock = buildClientHistoryBlock(clientTurns);
     // Frontend appends a SOHAM_CLOCK block to `message`; strip it for intent
     // routing and memory. The model prompt keeps it (it needs the time).
     const userMessage = stripInjectedContext(message);
@@ -199,7 +275,7 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
     try {
       [systemPrompt, agentContext] = await Promise.all([
         Promise.resolve(buildSystemPrompt(settings.tone || 'helpful', settings.technicalLevel || 'intermediate')),
-        buildSohamPromptContext({ message, history: convertedHistory, userId, agentPlan }),
+        buildSohamPromptContext({ message, history: convertedHistory, userId, agentPlan, clientMemory, clientHistoryBlock }),
       ]);
     } finally {
       clearInterval(heartbeat);
@@ -458,6 +534,13 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
       persistSohamMemory({ userId, userMessage, assistantMessage: fullText })
         .catch(err => logger.warn('[Stream] Memory persist failed', { error: err instanceof Error ? err.message : String(err) }));
       if (agentContext.agentMemoryExtract !== false) extractLongTermMemoriesAsync(userId, userMessage, fullText);
+      /*
+       * Keep this session's scratchpad warm even when the browser never calls
+       * `/device/memory/turn` (anonymous users on the fast path). Nothing is
+       * stored: the entry expires with the session, and only a holder of the
+       * session key can name it.
+       */
+      if (hasSessionKey && clientMemory.length > 0) rememberForSession(sessionKey, clientMemory);
       triggerAutoLearnAsync({ userMessage, assistantMessage: fullText, toolResults: agentContext.toolsUsed, modelUsed });
     }
 

@@ -18,10 +18,9 @@ ui/
 │   │   │   ├── generate-image/          ← Image generation
 │   │   │   └── ...                      ← All other API routes
 │   │   ├── chat/           ← Chat page (production surface)
-│   │   ├── preview/        ← Preview surface: Astryx anatomy + Tegaki ink (noindex)
 │   │   ├── documentation/  ← 20 doc pages
 │   │   └── ...             ← All 26 pages
-│   ├── components/         ← All UI components (preview/ holds the ink surface)
+│   ├── components/         ← All UI components
 │   ├── hooks/              ← React hooks (auth, settings, memory, chat history)
 │   ├── lib/
 │   │   ├── server-client.ts  ← Typed client for Express backend
@@ -49,6 +48,25 @@ ui/
 ├── .env.local              ← Frontend environment variables
 └── package.json            ← Frontend dependencies + scripts
 ```
+
+---
+
+## Memory and ads, in one paragraph each
+
+**Memory** lives in the browser (IndexedDB, keyed by uid or `device:<id>`) and
+travels to the backend as structured data — `memory: [{content, category}]` on
+the chat request, plus `/api/device/memory/{recall,turn,session}` — never as text
+glued onto the message. The server bounds, ranks and frames it and stores none of
+it; a thirty-minute in-process session scratchpad, keyed by a secret the browser
+holds, covers the turns where the browser cannot send its list. Full design:
+[`docs/DEVICE_MEMORY.md`](./docs/DEVICE_MEMORY.md).
+
+**Ads** are consent-gated and route-gated; the in-conversation unit
+(`src/components/chat/chat-ad-break.tsx`) requests nothing while an answer is
+streaming, mounts only when the reader scrolls to it, and collapses to nothing
+when unfilled. Auto Ads needs the extra CSP hosts documented in
+[`docs/ADSENSE.md`](./docs/ADSENSE.md) — without them the loader fetches and
+every request it makes is refused.
 
 ---
 

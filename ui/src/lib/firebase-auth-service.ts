@@ -9,7 +9,7 @@ import {
   sendEmailVerification,
   User
 } from 'firebase/auth';
-import { app } from '@/lib/firebase';
+import { getFirebaseAuth } from '@/lib/firebase';
 
 export interface AuthResponse {
   success: boolean;
@@ -21,7 +21,25 @@ export interface AuthResponse {
  * Handles password reset, email change, and other auth operations
  */
 export class FirebaseAuthService {
-  private auth = getAuth(app);
+  /*
+   * Resolved per call, not at construction.
+   *
+   * A class field ran `getAuth(app)` the moment anything constructed this
+   * service, which is how a missing API key became a thrown error in a render
+   * path. `getFirebaseAuth()` cannot throw and returns null when the deployment
+   * has no configuration, so every method below can answer with a sentence
+   * instead of an exception.
+   */
+  private get auth() {
+    return getFirebaseAuth();
+  }
+
+  private get missingConfig(): AuthResponse {
+    return {
+      success: false,
+      message: 'Sign-in is not configured on this deployment. Set the NEXT_PUBLIC_FIREBASE_* environment variables to enable accounts.',
+    };
+  }
 
   /**
    * Sends a password reset email to the user
@@ -34,6 +52,8 @@ export class FirebaseAuthService {
         message: 'Please enter a valid email address.',
       };
     }
+
+    if (!this.auth) return this.missingConfig;
 
     try {
       const redirectUrl = process.env.NEXT_PUBLIC_APP_URL || 

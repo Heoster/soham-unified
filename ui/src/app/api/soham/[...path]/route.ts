@@ -60,6 +60,16 @@ export const fetchCache = 'force-no-store';
 
 const USER_TOKEN_HEADER = 'X-User-Token';
 
+/**
+ * The per-session secret that names a browser's short-lived memory scratchpad.
+ *
+ * Not identity, and deliberately not treated as identity: it is a random value
+ * the browser generates, forwarded so the backend can find a scratchpad it
+ * already holds. Losing it costs this session its fallback, nothing else — which
+ * is why it is forwarded without inspection rather than checked here.
+ */
+const SESSION_KEY_HEADER = 'X-Session-Key';
+
 /** Body-less methods, which must not send a body upstream. */
 const BODYLESS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -137,6 +147,9 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
    */
   const userToken = request.headers.get(USER_TOKEN_HEADER);
   if (userToken) headers.set(USER_TOKEN_HEADER, userToken);
+
+  const sessionKey = request.headers.get(SESSION_KEY_HEADER);
+  if (sessionKey) headers.set(SESSION_KEY_HEADER, sessionKey);
 
   const contentType = upstreamContentType(request);
   if (contentType) headers.set('Content-Type', contentType);

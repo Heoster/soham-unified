@@ -63,6 +63,12 @@ GitHub Actions runs `npm ci`, TypeScript typechecking, the production build, the
 | `/api/image/generate-cf` | `POST` | Cloudflare FLUX.1 schnell image generation (explicit opt-in) |
 | `/api/image/generate-cf` | `GET` | Cloudflare image capability/configuration (no generation) |
 | `/api/voice/tts` | `POST` | Browser text-to-speech fallback |
+| `/api/device/memory/recall` | `POST` | Rank the device's own facts against a message; stores nothing |
+| `/api/device/memory/turn` | `POST` | Extract + merge a finished turn, return the list for the browser to keep |
+| `/api/device/memory/session` | `DELETE` | Forget this session's scratchpad (`X-Session-Key`) |
+| `/api/device/memory/extract` | `POST` | Extract-only variant used by anonymous browsers |
+| `/api/agent/model` | `POST` | One completion for the in-browser agent console's hosted tier — no memory writes, hard caps (`routes/agent-model.ts`) |
+| `/api/agent/models` | `GET` | Which hosted models the agent console may use |
 
 ## Architecture
 
@@ -70,7 +76,13 @@ GitHub Actions runs `npm ci`, TypeScript typechecking, the production build, the
 - **Model registry** (`routing/model-registry.ts`): curated, enabled model catalog plus environment-based provider availability.
 - **Auto-router** (`routing/auto-router.ts`): intent-aware model preferences generated from the live registry, not hard-coded provider lists.
 - **Smart fallback** (`routing/smart-fallback.ts`): cross-provider fallback, model circuit breakers, context checks, and safe streaming failover (only before output starts).
-- **Memory** (`memory/`): Supabase history and semantic retrieval.
+- **Memory** (`memory/`): Supabase history and semantic retrieval for verified
+  users, plus **device memory** for everyone else — facts the browser owns, sent
+  as structured data on each request (`memory/client-memory.ts` bounds, ranks and
+  frames them; `routes/memory/device-memory.ts` answers from them without storing
+  anything). A thirty-minute in-process session scratchpad
+  (`memory/session-memory.ts`), keyed by a client-held secret, covers the turns
+  where the browser cannot send its list. See `ui/docs/DEVICE_MEMORY.md`.
 
 ### Turn latency
 

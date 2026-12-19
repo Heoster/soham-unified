@@ -18,7 +18,7 @@ import {cn} from '@/lib/utils';
 import {type Message, type Settings} from '@/lib/types';
 import {type VideoPlayback} from '@/lib/chat-video';
 import {ChatMessage, type LiveVideo} from './chat-message';
-import {AdSlot} from '@/components/ads/ad-slot';
+import {ChatAdBreak} from './chat-ad-break';
 import {ChatUserMessage} from './chat-user-message';
 import {ThinkingIndicator} from './widgets/thinking-indicator';
 import {ArrowDown} from 'lucide-react';
@@ -172,14 +172,15 @@ export function ChatMessages({
             {/*
               * One in-conversation unit, after the last message.
               *
-              * AdSense's own guidance forbids units that sit inside or beside
+              * AdSense's own guidance forbids units inside or beside
               * interactive content, or that a reader could mistake for part of
-              * the conversation — so this is separated by the same gap the
-              * message list uses, never floats beside the composer, and is
-              * aria-hidden (see AdSlot). It renders nothing at all until there
-              * is a slot id and consent, which is why no space is reserved.
+              * the conversation — so this sits after the list, never beside the
+              * composer, and is aria-hidden. `ChatAdBreak` owns the timing: it
+              * requests nothing while an answer is streaming, and nothing until
+              * the reader scrolls this far, so a reply is never delayed and the
+              * list never shifts under a thumb.
               */}
-            <AdSlot className="pt-1" format="auto" label="chat" />
+            <ChatAdBreak paused={Boolean(isLoading)} />
 
             {/* SOHAM is thinking — the reply bubble has not started yet */}
             {isLoading && !(lastMessage?.role === 'assistant' && lastMessage.content.length > 0) && (

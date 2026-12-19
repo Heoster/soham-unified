@@ -60,17 +60,25 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
   
-    --primary: 220 90% 56%;
+    /*
+     * Primary is the mark's orange, taken deep enough to carry white text.
+     *
+     * #FF7A00 at full brightness is 2.6:1 against white — unusable for a label.
+     * At 38% lightness the same hue clears 4.97:1, so buttons stay legible while
+     * the bright orange survives as `--brand-orange` for rings, ink and
+     * gradients, where nothing has to be read on top of it.
+     */
+    --primary: 24 88% 38%;
     --primary-foreground: 0 0% 100%;
   
-    --secondary: 210 40% 96%;
-    --secondary-foreground: 222 47% 11%;
+    --secondary: 76 58% 95%;
+    --secondary-foreground: 88 40% 16%;
   
     --muted: 210 40% 96%;
     --muted-foreground: 215 20% 40%;
   
-    --accent: 210 100% 56%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 194 68% 93%;
+    --accent-foreground: 198 60% 20%;
   
     --destructive: 0 85% 60%;
     --destructive-foreground: 0 0% 100%;
@@ -83,35 +91,47 @@
        light theme is not a generic blue. */
     --surface: 45 20% 99%;
     --surface-2: 45 16% 96%;
-    --accent-soft: 239 84% 96%;
+    --accent-soft: 29 100% 96%;
   
     --border: 215 20% 65%;
     --input: 215 20% 94%;
-    --ring: 215 100% 50%;
+    --ring: 29 100% 50%;
   
-    --chart-1: 220 90% 56%;
-    --chart-2: 340 82% 52%;
-    --chart-3: 48 94% 66%;
-    --chart-4: 171 66% 44%;
-    --chart-5: 291 64% 42%;
+    /* Charts read as the mark: orange, lime, sky, then darker steps of each. */
+    --chart-1: 29 100% 50%;
+    --chart-2: 76 82% 45%;
+    --chart-3: 194 56% 66%;
+    --chart-4: 24 88% 42%;
+    --chart-5: 194 56% 46%;
   
     --sidebar-background: 210 40% 96%;
     --sidebar-foreground: 222 47% 11%;
-    --sidebar-primary: 220 90% 56%;
+    --sidebar-primary: 24 88% 38%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 210 100% 56%;
-    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-accent: 194 68% 93%;
+    --sidebar-accent-foreground: 198 60% 20%;
     --sidebar-border: 215 20% 80%;
-    --sidebar-ring: 220 90% 56%;
+    --sidebar-ring: 29 100% 50%;
   
     --radius: 0.5rem;
 
-    /* Brand gradient stops used by .btn-gradient, .gradient-text and the
-       login glow. Light values match the colours these classes always had. */
-    --brand-violet: 262 83% 58%;
-    --text-gradient-from: 262 83% 58%;
-    --text-gradient-via: 189 94% 43%;
-    --text-gradient-to: 213 94% 68%;
+    /*
+     * The trio.
+     *
+     * Three colours, one per arc of the mark: orange, lime, sky. They are the
+     * brand, so they are tokens rather than hex codes sprinkled through
+     * components — `--primary` is the orange deepened for text, and these stay
+     * at their true brightness for gradients, ink and glows, where nothing has
+     * to be read on top of them.
+     */
+    --brand-orange: 29 100% 50%;   /* #FF7A00 */
+    --brand-lime: 76 82% 45%;      /* #A8E400 */
+    --brand-blue: 194 56% 66%;     /* #75C6DD */
+
+    /* Gradient stops used by .btn-gradient, .gradient-text and the login glow. */
+    --text-gradient-from: 29 100% 50%;
+    --text-gradient-via: 76 82% 45%;
+    --text-gradient-to: 194 56% 66%;
   }
 
   /*
@@ -137,17 +157,19 @@
     --popover: 223 35% 15%;
     --popover-foreground: 213 31% 95%;
 
-    --primary: 217 91% 61%;
-    --primary-foreground: 0 0% 100%;
+    /* On the near-black stack the orange can sit at full brightness; the label
+       on it goes dark, which is both legible and unmistakably the mark. */
+    --primary: 29 95% 58%;
+    --primary-foreground: 25 65% 9%;
 
-    --secondary: 222 28% 20%;
-    --secondary-foreground: 213 31% 95%;
+    --secondary: 80 22% 18%;
+    --secondary-foreground: 76 55% 88%;
 
     --muted: 222 30% 17%;
     --muted-foreground: 216 20% 62%;
 
-    --accent: 214 92% 55%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 195 32% 22%;
+    --accent-foreground: 194 70% 88%;
 
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
@@ -159,28 +181,31 @@
        cards separate from the page by value rather than by border weight. */
     --surface: 228 20% 9%;
     --surface-2: 228 17% 13%;
-    --accent-soft: 239 84% 67% / 0.14;
+    --accent-soft: 29 100% 58% / 0.16;
 
     --border: 220 22% 26%;
     --input: 220 21% 29%;
-    --ring: 217 91% 61%;
+    --ring: 29 100% 58%;
 
-    --chart-1: 217 91% 61%;
-    --chart-2: 340 82% 62%;
-    --chart-3: 45 93% 62%;
-    --chart-4: 168 64% 48%;
-    --chart-5: 280 70% 66%;
+    --chart-1: 29 95% 58%;
+    --chart-2: 76 75% 55%;
+    --chart-3: 194 62% 70%;
+    --chart-4: 24 88% 50%;
+    --chart-5: 194 56% 52%;
 
     --sidebar-background: 223 37% 14%;
     --sidebar-foreground: 213 31% 95%;
-    --sidebar-primary: 217 91% 61%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 214 92% 55%;
-    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-primary: 29 95% 58%;
+    --sidebar-primary-foreground: 25 65% 9%;
+    --sidebar-accent: 195 32% 22%;
+    --sidebar-accent-foreground: 194 70% 88%;
     --sidebar-border: 220 22% 24%;
     --sidebar-ring: 217 91% 61%;
 
-    --brand-violet: 262 86% 64%;
+    /* Same trio, lifted for a near-black background. */
+    --brand-orange: 29 100% 60%;
+    --brand-lime: 76 82% 52%;
+    --brand-blue: 194 60% 72%;
     --text-gradient-from: 255 92% 76%;
     --text-gradient-via: 188 86% 53%;
     --text-gradient-to: 212 96% 78%;
@@ -267,10 +292,15 @@ html {
 }
 
 .btn-gradient {
-  background-image: linear-gradient(90deg, hsl(var(--primary)), hsl(var(--brand-violet)));
-  color: hsl(var(--primary-foreground));
+  background-image: linear-gradient(
+    100deg,
+    hsl(var(--brand-orange)),
+    hsl(var(--brand-lime)) 52%,
+    hsl(var(--brand-blue))
+  );
+  color: hsl(25 65% 9%);
   border: none;
-  box-shadow: 0 6px 18px hsl(var(--brand-violet) / 0.18);
+  box-shadow: 0 6px 18px hsl(var(--brand-orange) / 0.22);
 }
 
 .btn-gradient:hover {
@@ -351,15 +381,15 @@ html {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    hsl(var(--brand-violet) / 0.4) 25%,
-    hsl(var(--primary) / 0.4) 50%,
-    hsl(var(--brand-violet) / 0.4) 75%,
+    hsl(var(--brand-orange) / 0.4) 25%,
+    hsl(var(--brand-lime) / 0.4) 50%,
+    hsl(var(--brand-blue) / 0.4) 75%,
     transparent 100%
   );
   border-radius: 50%;
   filter: blur(40px);
   animation: infinityFlow 4s ease-in-out infinite;
-  box-shadow: 0 0 40px hsl(var(--brand-violet) / 0.2), inset 0 0 40px hsl(var(--primary) / 0.1);
+  box-shadow: 0 0 40px hsl(var(--brand-orange) / 0.2), inset 0 0 40px hsl(var(--brand-blue) / 0.1);
 }
 
 @keyframes infinityFlow {

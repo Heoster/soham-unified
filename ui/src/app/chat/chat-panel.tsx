@@ -9,7 +9,7 @@ import {StarterPrompts} from '@/components/chat/example-prompts';
 import {useState, useRef, useEffect, useCallback} from 'react';
 import {useAuth} from '@/hooks/use-auth';
 import {useAccountScope, trackRequest} from '@/lib/account-scope';
-import {serverSuppliesMemoryContext} from '@/lib/memory-context';
+import {buildMemoryPayload, sessionHeaders, type MemoryPayloadItem} from '@/lib/device-memory-sync';
 import {hybridTTS} from '@/lib/hybrid-tts';
 import {VoiceFilter} from '@/lib/voice-filter';
 import {cleanResponseHeaders} from '@/lib/chat-markdown';
@@ -190,7 +190,7 @@ async function streamFromBackend(
   onStatus: (status: string) => void,
   attachments?: MessageAttachment[],
   onVideo?: (playback: VideoPlayback) => void,
-  memoryBlock?: string,
+  memory?: MemoryPayloadItem[],
 ): Promise<{
   modelUsed?: string;
   autoRouted?: boolean;
@@ -213,23 +213,15 @@ async function streamFromBackend(
   // message and scanned by the backend's intent/tool detection, so a file name
   // there could change which answer comes back.
   /*
-   * The memory block is only appended while the backend is not yet supplying
-   * owner-scoped context from the token. See `memory-context.ts` for why this is
-   * a staged cutover and why the flag defaults to off — dropping the block early
-   * makes every user's assistant forget them, silently.
+   * Only the clock is glued onto the message now.
+   *
+   * Memory used to live here too, as a `USER_MEMORY` trailer that the backend
+   * stripped before the prompt — so the model never saw it, and answered "I
+   * don't keep anything about you", which was true from where it stood. The
+   * facts now travel in the `memory` field below as data: bounded, sanitised and
+   * framed by the server, and never stored there.
    */
-  /*
-   * Device memory is sent even after the server takes over owner-scoped memory:
-   * an unverified browser has no server-side owner at all, so the trailer is the
-   * only route its memory has to the prompt. A signed-in user keeps the staged
-   * cutover in `memory-context.ts`.
-   */
-  const memoryTrailer =
-    memoryBlock && (!userId || !serverSuppliesMemoryContext()) ? memoryBlock : undefined;
-
-  const messageWithClock = memoryTrailer
-    ? `${message}\n\n${sohamTimeContext()}\n\n${memoryTrailer}`
-    : `${message}\n\n${sohamTimeContext()}`;
+  const messageWithClock = `${message}\n\n${sohamTimeContext()}`;
 
   // Local development without the Express backend: /api/chat-demo streams a
   // realistic answer (clock, timer, code, chart) when CHAT_DEMO=true.
@@ -252,6 +244,13 @@ async function streamFromBackend(
   const payload: Record<string, unknown> = {
     message: messageWithClock,
     history,
+    /*
+     * The device's memory as data, not as prose.
+     *
+     * Omitted entirely when memory is switched off, so "off" means off: the
+     * facts never leave the device rather than travelling and being ignored.
+     */
+    ...(memory && memory.length > 0 ? {memory} : {}),
     settings: {
       model: settings.model,
       tone: settings.tone,
@@ -280,13 +279,13 @@ async function streamFromBackend(
   const res = demoMode
     ? await fetch('/api/chat-demo', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...sessionHeaders()},
         body: JSON.stringify(payload),
         signal,
       })
     : await sohamFetch('/chat/stream', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...sessionHeaders()},
         body: JSON.stringify(payload),
         signal,
       }, {requireUser: Boolean(userId)});
@@ -498,7 +497,7 @@ export function ChatPanel({
    */
   useAccountScope(user?.uid);
   const clock = useSohamClock();
-  const {memoryContext, memories} = useUserMemory(user?.uid);
+  const {memories} = useUserMemory(user?.uid);
   /**
    * Memory in a ref as well as in state.
    *
@@ -509,15 +508,6 @@ export function ChatPanel({
    */
   const memoriesRef = useRef(memories);
   memoriesRef.current = memories;
-  /**
-   * The memory block builder, kept in a ref for the same reason as `memories`:
-   * `memoryContext` is rebuilt whenever an entry changes, but the send and
-   * regenerate handlers intentionally keep narrow dependency lists. Reading the
-   * latest builder through a ref avoids re-creating those handlers on every
-   * memory edit while still injecting current entries.
-   */
-  const memoryContextRef = useRef(memoryContext);
-  memoryContextRef.current = memoryContext;
   const istTime = clock.time;
   const clockRef = useRef(clock);
   clockRef.current = clock;
@@ -720,7 +710,7 @@ export function ChatPanel({
             setVideoFailed(!playback.ok && Boolean(playback.query || askedToPlay));
           },
           // Memory block: injected when memory is enabled and entries exist
-          settingsRef.current.memoryEnabled !== false ? memoryContextRef.current() : undefined,
+          settingsRef.current.memoryEnabled !== false ? buildMemoryPayload(memoriesRef.current) : undefined,
         );
 
         // Stream finished — show whatever is still queued before finalizing.
@@ -877,19 +867,35 @@ export function ChatPanel({
         if (!user?.uid && finalContent && settingsRef.current.memoryEnabled !== false) {
           void (async () => {
             try {
-              const {sohamFetch: deviceFetch} = await import('@/lib/soham-fetch');
-              const {buildDeviceMemoryExtractPayload, readExtractedMemories} = await import(
-                '@/lib/memory-extract-client'
+              const {buildMemoryPayload: buildPayload, syncFinishedTurn} = await import(
+                '@/lib/device-memory-sync'
               );
               const {storeDeviceMemories} = await import('@/lib/device-memory');
-              const response = await deviceFetch('/device/memory/extract', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(buildDeviceMemoryExtractPayload(messageContent, finalContent)),
+              /*
+               * One call does three things the separate extract route could not:
+               * it extracts, it merges what it found against the list this
+               * browser already has (so "prefers short answers" does not
+               * accumulate once per turn), and it warms the server's
+               * session scratchpad, which is what keeps a reload from blanking
+               * the conversation.
+               *
+               * The browser still owns the result: only the new facts are
+               * written, and only into this device's bucket.
+               */
+              const merged = await syncFinishedTurn({
+                userMessage: messageContent,
+                assistantResponse: finalContent,
+                memories: buildPayload(memoriesRef.current),
               });
-              const extracted = readExtractedMemories(await response.json());
-              if (extracted.length === 0) return;
-              const stored = await storeDeviceMemories(extracted);
+              if (!merged) return;
+
+              const known = new Set(
+                memoriesRef.current.map(memory => memory.content.trim().toLowerCase()),
+              );
+              const fresh = merged.filter(memory => !known.has(memory.content.trim().toLowerCase()));
+              if (fresh.length === 0) return;
+
+              const stored = await storeDeviceMemories(fresh);
               if (stored > 0) {
                 // The panel reads this on its next mount; nothing else needs to
                 // know. Logged without content — memory is private.
@@ -1078,7 +1084,7 @@ export function ChatPanel({
           () => setIsPipelineActive(true),
           undefined,
           undefined,
-          settingsRef.current.memoryEnabled !== false ? memoryContextRef.current() : undefined,
+          settingsRef.current.memoryEnabled !== false ? buildMemoryPayload(memoriesRef.current) : undefined,
         );
 
         typewriter.finish();

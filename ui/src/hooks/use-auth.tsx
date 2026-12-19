@@ -8,19 +8,28 @@ import {
   Suspense,
   type ReactNode,
 } from 'react';
-import {type User, onAuthStateChanged, getAuth} from 'firebase/auth';
-import {app} from '@/lib/firebase';
+import {type User, onAuthStateChanged} from 'firebase/auth';
+import {firebaseConfigured, getFirebaseAuth} from '@/lib/firebase';
 import {usePathname, useRouter, useSearchParams} from 'next/navigation';
 import { SohamLoader } from '@/components/soham-loader';
 
 interface AuthContextType {
   user: User | null;
   loading: boolean;
+  /**
+   * False when this deployment has no usable Firebase configuration.
+   *
+   * Screens use it to say so plainly instead of offering a sign-in form that
+   * cannot work. Absence of accounts is a state, not a failure: the app keeps
+   * running as an anonymous visitor.
+   */
+  authAvailable: boolean;
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
   loading: true,
+  authAvailable: true,
 });
 
 /**
@@ -50,17 +59,43 @@ export function AuthProvider({children}: {children: ReactNode}) {
   useEffect(() => {
     if (DEV_FAKE_AUTH) return;
 
-    const auth = getAuth(app);
-    const unsubscribe = onAuthStateChanged(auth, user => {
-      setUser(user);
+    /*
+     * `getFirebaseAuth()` cannot throw. Before this, a missing or malformed
+     * `NEXT_PUBLIC_FIREBASE_API_KEY` made `getAuth()` throw inside this effect,
+     * which unmounted the provider and replaced the whole application with
+     * "Something went wrong" — for every visitor, on every page, over an
+     * environment variable.
+     */
+    const auth = getFirebaseAuth();
+    if (!auth) {
       setLoading(false);
-    });
+      return;
+    }
+
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = onAuthStateChanged(
+        auth,
+        nextUser => {
+          setUser(nextUser);
+          setLoading(false);
+        },
+        // A configuration or network failure is not a signed-in state.
+        () => {
+          setUser(null);
+          setLoading(false);
+        },
+      );
+    } catch {
+      setLoading(false);
+      return;
+    }
 
     return () => unsubscribe();
   }, []);
 
   return (
-    <AuthContext.Provider value={{user, loading}}>
+    <AuthContext.Provider value={{user, loading, authAvailable: firebaseConfigured}}>
       {children}
     </AuthContext.Provider>
   );

@@ -3,7 +3,8 @@
 import type {ReactNode} from 'react';
 import {useState, useRef, useCallback, useEffect} from 'react';
 import Link from 'next/link';
-import {getAuth, signOut} from 'firebase/auth';
+import {signOut} from 'firebase/auth';
+import {getFirebaseAuth} from '@/lib/firebase';
 import {useTheme} from 'next-themes';
 import {toast} from 'sonner';
 import {useAuth} from '@/hooks/use-auth';
@@ -648,7 +649,8 @@ export function SettingsDialog({
   const [isMobileModelSelectorOpen, setIsMobileModelSelectorOpen] = useState(false);
 
   const handleSignOut = async () => {
-    await signOut(getAuth());
+    const auth = getFirebaseAuth();
+    if (auth) await signOut(auth);
     onOpenChange?.(false);
   };
 

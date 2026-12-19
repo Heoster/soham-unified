@@ -91,7 +91,8 @@ import {QuickSettingsPopover, SettingsDialog} from '../settings-dialog';
 import {DocumentLibrary} from './document-library';
 import {SidebarInstallButton} from './sidebar-install-button';
 import {useAuth} from '@/hooks/use-auth';
-import {getAuth, signOut} from 'firebase/auth';
+import {getFirebaseAuth} from '@/lib/firebase';
+import {signOut} from 'firebase/auth';
 import {abortAllForUser} from '@/lib/account-scope';
 import {Avatar, AvatarFallback, AvatarImage} from '@/components/ui/avatar';
 import {useChatHistory} from '@/hooks/use-chat-history';
@@ -309,7 +310,8 @@ export function ChatLayout() {
   const [deleteChatDialogOpen, setDeleteChatDialogOpen] = useState(false);
   const [deleteChatId, setDeleteChatId] = useState<string | null>(null);
 
-  const auth = getAuth();
+  // Never throws: an unconfigured deployment simply has no session to close.
+  const auth = getFirebaseAuth();
 
   const handleSignOut = async () => {
     /*
@@ -321,7 +323,7 @@ export function ChatLayout() {
      * disconnect instead of a burst of 401s.
      */
     abortAllForUser();
-    await signOut(auth);
+    if (auth) await signOut(auth);
   };
 
   const handleConfirmClearHistory = async () => {
