@@ -21,21 +21,25 @@ export const metadata: Metadata = {
 const FEATURES = [
   {
     icon: Zap,
+    arc: 'var(--brand-orange)',
     title: 'Streamed answers',
     body: 'Tokens arrive over SSE from the same /chat/stream endpoint the product uses. The first word appears before the last is generated.',
   },
   {
     icon: Layers,
+    arc: 'var(--brand-lime)',
     title: 'Astryx anatomy',
     body: 'Frame, body, header, input, footer, send/stop — the ChatComposer contract, reproduced slot for slot on this app\'s own tokens.',
   },
   {
     icon: ShieldCheck,
+    arc: 'var(--brand-blue)',
     title: 'Honest identity',
     body: 'Signed out, the request goes anonymous and the backend degrades that turn instead of refusing it. The header says so.',
   },
   {
     icon: Hand,
+    arc: 'var(--brand-orange)',
     title: 'Written by hand',
     body: 'Headline type is drawn stroke by stroke with Tegaki over real, selectable text — and it stays readable if the script never loads.',
   },
@@ -47,7 +51,7 @@ export default function PreviewLandingPage() {
       {/* Paper-ish wash behind everything; theme tokens do the real work. */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,rgba(99,102,241,0.10),transparent_60%),radial-gradient(ellipse_at_bottom_right,rgba(16,185,129,0.08),transparent_55%)]"
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,hsl(var(--brand-orange)/0.12),transparent_58%),radial-gradient(ellipse_at_80%_20%,hsl(var(--brand-lime)/0.10),transparent_52%),radial-gradient(ellipse_at_bottom_right,hsl(var(--brand-blue)/0.14),transparent_58%)]"
       />
 
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-5 py-5">
@@ -186,12 +190,18 @@ export default function PreviewLandingPage() {
 
       <section className="mx-auto w-full max-w-5xl px-5 pb-20">
         <div className="grid gap-3 sm:grid-cols-2">
-          {FEATURES.map(({ icon: Icon, title, body }) => (
+          {FEATURES.map(({ icon: Icon, arc, title, body }) => (
             <div
               key={title}
-              className="rounded-2xl border border-border/70 bg-card/60 p-5 transition hover:border-primary/30"
+              className="group relative overflow-hidden rounded-2xl border border-border/70 bg-card/60 p-5 transition hover:border-primary/30"
             >
-              <Icon className="mb-3 h-4 w-4 text-primary" />
+              {/* One arc of the mark per card: orange, lime, sky. */}
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0 top-0 h-[3px] transition-opacity group-hover:opacity-100"
+                style={{ background: `linear-gradient(90deg, hsl(${arc}), transparent)` }}
+              />
+              <Icon className="mb-3 h-4 w-4 text-foreground" />
               <h2 className="text-sm font-semibold">{title}</h2>
               <p className="mt-1.5 text-[13px] leading-6 text-muted-foreground">{body}</p>
             </div>

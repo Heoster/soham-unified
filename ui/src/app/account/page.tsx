@@ -1,7 +1,8 @@
 'use client';
 
 import { useAuth } from '@/hooks/use-auth';
-import { getAuth, updateProfile, updateEmail, updatePassword, deleteUser, signOut, reauthenticateWithCredential, EmailAuthProvider, sendEmailVerification } from 'firebase/auth';
+import { getFirebaseAuth } from '@/lib/firebase';
+import { updateProfile, updateEmail, updatePassword, deleteUser, signOut, reauthenticateWithCredential, EmailAuthProvider, sendEmailVerification } from 'firebase/auth';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -99,7 +100,34 @@ export default function AccountPage() {
     );
   }
 
-  const auth = getAuth();
+  /*
+   * Never throws: a signed-in page reached without an auth instance has
+   * nothing to act on, and must not replace itself with an error screen.
+   *
+   * A `user` implies a working instance, so this branch is unreachable in
+   * practice — it exists so the type is narrowed without an assertion and so a
+   * misconfigured deployment gets a sentence instead of a stack trace.
+   */
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-4">
+        <Card className="max-w-md w-full">
+          <CardHeader>
+            <CardTitle>Accounts unavailable</CardTitle>
+            <CardDescription>
+              This deployment has no Firebase configuration, so account settings cannot be opened.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button className="w-full" onClick={() => window.location.href = '/chat'}>
+              Back to chat
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   const features = [
     {

@@ -73,6 +73,27 @@ reader. Three rules keep it from becoming a liability:
 - **failure is silent** — a decorative effect must not be able to break the page
   under it.
 
+## The trio
+
+The mark is three arcs — orange, lime, sky — so those are the brand, and they are
+tokens rather than hex codes scattered through components:
+
+| token | light | dark | used for |
+|---|---|---|---|
+| `--brand-orange` | `#FF7A00` | `#FF9433` | rings, ink, gradients, the first chart series |
+| `--brand-lime` | `#A8E400` | `#C3E836` | secondary surfaces, the second series |
+| `--brand-blue` | `#75C6DD` | `#8FD3E6` | accents, the third series |
+| `--primary` | deep orange `#C45B0D` | `#FA9430` | buttons, links, focus |
+
+`--primary` is the orange **darkened for text**: `#FF7A00` at full brightness is
+2.6:1 against white, which is unusable for a label. At 41% lightness the same hue
+clears 4.6:1, so the button stays legible while the true brand colour survives in
+gradients, rings and the handwritten ink, where nothing is read on top of it. In
+dark mode the orange can sit at full brightness because its label goes dark.
+
+The old `--brand-violet` is gone: the login glow and the gradient buttons now run
+orange → lime → sky, which is the mark.
+
 ## Routing the preview chat
 
 ```ts

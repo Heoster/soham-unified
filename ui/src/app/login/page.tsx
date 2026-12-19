@@ -11,7 +11,7 @@ import {
   signOut,
   getAuth,
 } from 'firebase/auth';
-import {app, googleProvider} from '@/lib/firebase';
+import {app, firebaseConfigured, googleProvider} from '@/lib/firebase';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
@@ -281,6 +281,42 @@ function LoginPageInner() {
     return <SohamLoader variant="overlay" label="Redirecting…" />;
   }
 
+  /*
+   * No Firebase project attached: say so, and point at the thing that still
+   * works. An unconfigured deployment used to render a normal sign-in form
+   * whose every action threw `auth/invalid-api-key` — the failure surfaced as
+   * a crash page rather than as the configuration fact it is.
+   */
+  if (!firebaseConfigured) {
+    return (
+      <div className="relative isolate flex min-h-screen w-full items-center justify-center bg-background px-4 py-10 text-foreground">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_-10%,hsl(var(--brand-orange)/0.12),transparent_55%),radial-gradient(circle_at_85%_110%,hsl(var(--brand-lime)/0.10),transparent_50%)]"
+        />
+        <main className="w-full max-w-[26rem]">
+          <div className="rounded-3xl border border-border/70 bg-card p-6 shadow-[0_20px_60px_-24px_rgba(0,0,0,0.55)] sm:p-8">
+            <div className="flex flex-col items-center text-center">
+              <SohamMark size={56} animated className="rounded-2xl" title={null} />
+              <h1 className="mt-5 text-2xl font-semibold tracking-tight">Accounts aren&apos;t configured</h1>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                This build has no Firebase project attached, so signing in is switched off. SOHAM still works
+                without an account: chat runs as an anonymous visitor and what it learns stays on this device.
+              </p>
+            </div>
+            <Button className="mt-6 h-11 w-full" onClick={() => router.push('/chat')}>
+              Continue to SOHAM
+            </Button>
+            <p className="mt-3 text-center text-xs text-muted-foreground">
+              Operators: set <code className="rounded bg-muted px-1 py-0.5">NEXT_PUBLIC_FIREBASE_*</code> to enable
+              accounts.
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <>
       {/*
@@ -294,7 +330,7 @@ function LoginPageInner() {
       <div className="relative isolate flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-background px-4 py-10 text-foreground sm:px-6">
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_-10%,hsl(var(--primary)/0.10),transparent_55%),radial-gradient(circle_at_85%_110%,hsl(var(--brand-violet)/0.10),transparent_50%)]"
+          className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_-10%,hsl(var(--primary)/0.10),transparent_55%),radial-gradient(circle_at_85%_110%,hsl(var(--brand-blue)/0.12),transparent_50%)]"
         />
 
         <main className="w-full max-w-[26rem] auth-rise-lg">
