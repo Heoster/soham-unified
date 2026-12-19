@@ -171,7 +171,7 @@ What happens instead:
 | identity | browser | `soham.device-id` in `localStorage` — never uploaded, only used as a key (`lib/device-identity.ts`) |
 | extraction | server, transient | `POST /api/device/memory/extract` extracts and returns; the handler has no storage call at all (`server/routes/memory/device-extract.ts`) |
 | storage | browser | IndexedDB `memories` store, owner `device:<id>` (`lib/device-memory.ts`) |
-| recall | browser → prompt | the same compact `USER_MEMORY` trailer signed-in users use, stripped by the backend before tools or storage (`hooks/use-user-memory.ts`) |
+| recall | browser → backend, as data | `memory: [{content, category}]` on `POST /api/chat/stream` and on `/api/device/memory/*`. The server sanitises, ranks and frames it; the browser keeps ownership (`ui/src/lib/device-memory-sync.ts`, `server/memory/client-memory.ts`) |
 
 Consequences, all intended:
 
@@ -181,9 +181,16 @@ Consequences, all intended:
 - a signed-in user's memory (keyed by uid) and a device's memory (keyed by
   `device:…`) never merge: `memoryOwnerFor()` returns exactly one of them, and
   `storeDeviceMemories()` refuses any owner that is not a device;
-- the trailer is still sent after the server takes over owner-scoped context
-  (`NEXT_PUBLIC_SERVER_SUPPLIES_MEMORY`), because an unverified browser has no
-  server-side owner for the server to supply;
+- memory is **not** a text trailer any more. It used to be appended as
+  `USER_MEMORY` lines, which the backend stripped before the prompt — so the
+  model never saw it and answered "I don't keep anything about you", correctly.
+  It now travels as a bounded, sanitised field that the server composes into the
+  prompt itself (see `ui/docs/DEVICE_MEMORY.md`);
+- if a request arrives with no memory at all (a reload mid-turn, a second tab, a
+  browser where IndexedDB is blocked) the backend falls back to a thirty-minute,
+  in-process, per-session scratchpad keyed by a secret the browser holds
+  (`server/memory/session-memory.ts`). It is never written anywhere, never
+  indexed by uid, and expires on its own;
 - the Memory panel and the Settings card show a **this device** badge and say so
   in words — a person should know whether "SOHAM remembers" is tied to their
   account or to this browser;

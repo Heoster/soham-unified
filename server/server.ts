@@ -65,6 +65,11 @@ import { ttsHandler } from './routes/voice/tts';
 import { transcribeHandler } from './routes/voice/transcribe';
 import { extractMemoriesHandler } from './routes/memory/extract';
 import { extractDeviceMemoriesHandler } from './routes/memory/device-extract';
+import {
+  recallDeviceMemoriesHandler,
+  finishDeviceTurnHandler,
+  forgetDeviceSessionHandler,
+} from './routes/memory/device-memory';
 import { getProfileHandler, upsertProfileHandler, deleteProfileHandler } from './routes/memory/profile';
 import {
   storeKnowledgeHandler,
@@ -277,6 +282,19 @@ app.post('/api/memory/extract',                extractMemoriesHandler);
  * callers, and this route reads no owner-scoped data.
  */
 app.post('/api/device/memory/extract',         withTimeout(extractDeviceMemoriesHandler, 30_000));
+
+/*
+ * Device memory — the routes that carry a browser's memory to the model.
+ *
+ * None of these stores anything: the facts arrive in the request and the answer
+ * is built from them (see routes/memory/device-memory.ts). That is why they sit
+ * outside the private /api/memory namespace — there is no owner-scoped row here
+ * to protect, and asking for a token would only mean the very visitors who need
+ * memory (anonymous, or mid sign-in outage) never get it.
+ */
+app.post('/api/device/memory/recall',           withTimeout(recallDeviceMemoriesHandler, 15_000));
+app.post('/api/device/memory/turn',             withTimeout(finishDeviceTurnHandler,  45_000));
+app.delete('/api/device/memory/session',        withTimeout(forgetDeviceSessionHandler, 15_000));
 app.get('/api/memory/profile/:userId',         getProfileHandler);
 app.post('/api/memory/profile/:userId',        upsertProfileHandler);
 app.delete('/api/memory/profile/:userId',      deleteProfileHandler);
@@ -302,7 +320,9 @@ const knownPaths = new Set([
   '/api/ai/joke', '/api/ai/dictionary', '/api/ai/fact-check',
   '/api/image/generate', '/api/image/generate-cf',
   '/api/voice/tts', '/api/voice/transcribe',
-  '/api/memory/extract', '/api/device/memory/extract', '/api/memory/knowledge',
+  '/api/memory/extract', '/api/device/memory/extract',
+  '/api/device/memory/recall', '/api/device/memory/turn', '/api/device/memory/session',
+  '/api/memory/knowledge',
   '/api/memory/knowledge/search', '/api/memory/knowledge/correction',
   '/api/memory/knowledge/suggestion',
   '/api/documents', '/api/documents/upload', '/api/documents/:id',

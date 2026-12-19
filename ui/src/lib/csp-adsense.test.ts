@@ -79,6 +79,28 @@ describe('AdSense CSP allow-list', () => {
     expect(connect).toContain('fundingchoicesmessages.google.com');
   });
 
+  it('allows the Auto Ads subresources the loader pulls after loading', () => {
+    /*
+     * Auto Ads is not just the loader: slot selection comes from
+     * `adservice.google.com`, creatives and tags from `*.googlesyndication.com`
+     * (tpc., securepubads.), and measurement/consent shims from
+     * `googleads.g.doubleclick.net`. Allowing only `pagead2` let the loader load
+     * and every request it then made fail, which reads as "ads do not work".
+     */
+    const script = directive('script-src');
+    expect(script).toContain('*.googlesyndication.com');
+    expect(script).toContain('adservice.google.com');
+    expect(script).toContain('googleads.g.doubleclick.net');
+
+    const connect = directive('connect-src');
+    expect(connect).toContain('adservice.google.com');
+    expect(connect).toContain('*.doubleclick.net');
+
+    const frame = directive('frame-src');
+    expect(frame).toContain('*.googlesyndication.com');
+    expect(frame).toContain('*.doubleclick.net');
+  });
+
   it('does not wildcard the whole of google.com', () => {
     // A `*.google.com` entry would allow far more than ads need, and this file
     // is the only place that decision is visible.

@@ -118,3 +118,52 @@ export function isAdEligiblePath(pathname: string): boolean {
     prefix => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 }
+
+/* ─── Chat placement ──────────────────────────────────────────────────────── */
+
+/**
+ * Everything that decides whether an ad may be requested inside a conversation.
+ *
+ * Kept here rather than in the component because it is the rule, not the
+ * rendering: a test can state it in six lines, and the component cannot quietly
+ * disagree with it.
+ */
+export interface ChatAdGate {
+  /** Ads are switched on for this deployment. */
+  adsEnabled: boolean;
+  /** A manual unit (slot id) exists to request. */
+  unitsEnabled: boolean;
+  /** The visitor's advertising consent. */
+  consent: 'granted' | 'denied' | 'unset' | null;
+  /** Is this route allowed to carry ads? */
+  eligiblePath: boolean;
+  /** The reader has scrolled the unit into view. */
+  visible: boolean;
+  /** An answer is streaming; nothing may be requested yet. */
+  paused: boolean;
+}
+
+/**
+ * May an ad be requested at this point in the conversation?
+ *
+ * Every condition is a separate reason the answer must be "no", and each one has
+ * cost a real bug before it was written down:
+ *
+ *   • `paused` — pushing an ad while tokens stream reflows the container AdSense
+ *     is measuring mid-answer, and remounting the list pushes twice;
+ *   • `visible` — an ad fetched for a conversation the reader left is a wasted
+ *     impression, and on a slow connection it competes with the answer;
+ *   • `consent` — ads before consent set cookies without permission;
+ *   • `unitsEnabled` — an unattributed `<ins>` renders an empty box;
+ *   • `adsEnabled` / `eligiblePath` — the account-wide and route-wide switches.
+ */
+export function shouldRequestChatAd(gate: ChatAdGate): boolean {
+  return (
+    gate.adsEnabled &&
+    gate.unitsEnabled &&
+    gate.consent === 'granted' &&
+    gate.eligiblePath &&
+    gate.visible &&
+    !gate.paused
+  );
+}
