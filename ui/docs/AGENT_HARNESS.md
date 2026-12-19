@@ -23,6 +23,12 @@ stored conversation on our infrastructure except the optional hosted-model proxy
 | Concern | Where |
 | --- | --- |
 | Types, event union, limits | `src/lib/agent/types.ts` |
+| Agent profiles, routing, custom agents | `src/lib/agent/agents.ts` |
+| Exam data (CBSE 12, JEE/NEET) | `src/lib/agent/curriculum.ts` |
+| Time, date, coarse location | `src/lib/agent/ambient.ts` |
+| Video resolution, playlists | `src/lib/agent/media.ts` |
+| Page reading (client) | `src/lib/agent/web-client.ts` |
+| Page reading + IP geolocation (server) | `src/lib/agent-web.ts` |
 | Model catalogue, key storage, limit tiers | `src/lib/agent/models.ts` |
 | Text-tag protocol (no provider tool calling) | `src/lib/agent/protocol.ts` |
 | Budgets, loop detection | `src/lib/agent/limits.ts` |
@@ -36,6 +42,10 @@ stored conversation on our infrastructure except the optional hosted-model proxy
 | Side panels | `src/components/agent/agent-panels.tsx` |
 | Screen and wiring | `src/components/agent/agent-console.tsx`, `src/app/chat/agent/page.tsx` |
 | Hosted proxy | `server/routes/agent-model.ts` |
+| Page-read endpoint | `src/app/api/agent/fetch/route.ts` |
+| Geolocation endpoint | `src/app/api/agent/geo/route.ts` |
+| Player | `src/components/agent/media-embed.tsx` |
+| Agents shelf | `src/components/agent/agents-panel.tsx` |
 
 ## Design decisions worth keeping
 
@@ -68,6 +78,78 @@ stored conversation on our infrastructure except the optional hosted-model proxy
   events each). The board is rebuilt from the stored trace, so a resumed run keeps
   its artifacts and notes.
 
+## Agents
+
+A profile is data, not a prompt rewrite: trigger phrases, a planning brief for the
+lead model, a voice for the workers, an optional tool allow-list, and optionally a
+curriculum. `routeAgent` is deterministic string matching — no model call, no cost,
+and the trace can show *why* a profile was chosen.
+
+- **Fourteen built-ins**: Class 12 Board Coach, Entrance Coach (JEE/NEET), Builder,
+  Fixer, Field Researcher, Analyst, Editor, Socratic Tutor, Localizer (Hindi and
+  Indian languages), Career Desk, Scheduler, Media Desk, Document Reader, Generalist.
+- **Anchors win on their own.** A weak word ("plan") needs corroboration; a
+  decisive one ("timetable", "cbse", "traceback") scores like a phrase. Matching is
+  always on word boundaries, so "boardsomething" is not "boards".
+- **A pin outranks the matcher**, and the console says which agent will run before
+  you press Run.
+- **Custom agents** are written by the person (name, triggers, voice), stored in
+  `soham.agent.agents.v1`, and routed by the same matcher with a small weight bonus
+  so a deliberate profile beats a built-in that only matched a generic word.
+- **A profile can never widen permissions.** The harness intersects the profile's
+  list with the role's list; the profile can only subtract.
+
+### Curriculum data
+
+`curriculum.ts` holds the CBSE Class 12 subject and unit lists (Science, Commerce,
+Humanities, core subjects) plus the exam pattern and the study/answer strategy, and
+a shorter JEE/NEET section. Two rules:
+
+1. The planner sees only the subjects the goal mentions, plus the pattern and the
+   strategy — a whole curriculum would be ~6 KB of irrelevant prose every turn.
+2. Nothing is presented as final. `verify` travels with the data and every answer
+   must confirm specifics with `web_search`. A study plan built on a stale chapter
+   list is worse than no plan, because it looks authoritative.
+
+## Tools beyond the basics
+
+| Tool | What it does | Guard |
+| --- | --- | --- |
+| `web_search` | Search + numbered sources | backend search |
+| `web_read` | Read a URL as text (title, final URL, head/tail preview) | SSRF guard, 9 s, 400 KB, text-only |
+| `youtube` | Play one video, or build a playlist across queries | server resolver, valid 11-char ids only |
+| `time_now` | Fresh date, time, weekday and zone | local, no network |
+| `location` | Approximate city from the request IP | city-level only, never stored |
+
+Every tool degrades: with no capability injected it returns a refusal the model can
+read ("page reading is not available in this run"), never an exception.
+
+### SSRF posture for `web_read`
+
+A model-supplied URL is fetched from *our* network position, which is more
+privileged than the caller's. `guardUrl` therefore: allows only http/https, refuses
+credentials in the URL and any port but 80/443, refuses literal private, loopback,
+link-local and CGNAT addresses, resolves names first and refuses if *any* answer is
+private, and rejects `.local` / `.internal` / metadata hosts. Responses are capped in
+time and bytes and must be text-ish. `readPage` wraps the guard so a refusal is a
+value (`{ok:false, error}`), which is what the model reads next.
+
+### Location privacy
+
+Only the server sees the request IP. `/api/agent/geo` resolves a city through two
+keyless providers, caches per IP in process memory for 20 minutes, returns no
+coordinates, and stores nothing. The prompt says "around", and when the IP is private
+or unresolvable it says the location is unknown and tells the model to ask rather
+than guess.
+
+### Playlists
+
+A playlist is an artifact (`kind: 'playlist'`), not a list in a message, so it
+survives the run and exports as data. Building one is round-robin across the queries
+so a themed queue alternates instead of concatenating; duplicate ids are dropped;
+the cap is 12. The player never autoplays and every embed carries an "Open on
+YouTube" link, because a blocked embed fails silently.
+
 ## Limits
 
 | Tier | Tasks | Steps/task | Total steps | Parallel | Wall clock | Tokens | Cost |
@@ -98,7 +180,8 @@ tool list.
 
 ## Testing
 
-`npx vitest run src/lib/agent/` — 105 tests across six files, all node-env (no jsdom
+`npx vitest run src/lib/agent/` — 207 tests across eleven files, plus 37 for the
+server helpers in `src/lib/agent-web.test.ts`, all node-env (no jsdom
 in this repo; stub `window`/`localStorage` when needed). `harness.test.ts` drives the
 loop with a scripted `ModelCaller` keyed on system-prompt markers, and a `drain()`
 helper that auto-approves approval requests.

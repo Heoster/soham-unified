@@ -41,24 +41,32 @@ import type {
   AgentEvent,
   AgentLimits,
   AgentRole,
+  AmbientContext,
   Artifact,
   BudgetSnapshot,
   ChatMessage,
   Checkpoint,
   DoneReason,
+  GeoLocation,
   ModelChain,
   ModelCaller,
   ModelSpec,
+  PageRead,
   Plan,
   PlannedTask,
   ToolName,
   Usage,
+  VideoItem,
+  VideoResolution,
 } from './types';
 import { Blackboard, compactTranscript, COMPACTION_PROMPT } from './memory';
 import { Budget, LoopDetector, checkTaskStep } from './limits';
 import { ROLE_PROMPTS, skillMenu } from './skills';
 import { protocolPrompt, parseActions } from './protocol';
 import { executeTool, searchViaBackend, toolsFor, type SearchOutcome } from './tools';
+import { GENERAL_AGENT, toolsForAgent, type AgentProfile } from './agents';
+import { curriculumBlock } from './curriculum';
+import { ambientBlock } from './ambient';
 import { estimateTokens } from './models';
 
 /* ─── Channel ─────────────────────────────────────────────────────────────── */
@@ -112,6 +120,30 @@ export interface HarnessOptions {
   inlineLimit?: number;
   /** Called after every durable change, so the caller can persist the session. */
   onCheckpoint?: (snapshot: HarnessSnapshot) => void;
+
+  /* ── Optional capabilities. Each one degrades to a refusal, never a crash. ── */
+
+  /** The profile doing the work: its voice, planning brief and tool allow-list. */
+  agent?: AgentProfile;
+  /** Why this profile: 'auto' when the router chose it, 'pinned' when the person did. */
+  agentReason?: 'auto' | 'pinned';
+  /** The trigger phrases that routed here, for the trace. */
+  agentMatched?: string[];
+  /** Date, time and coarse location for the visitor. */
+  ambient?: AmbientContext;
+  /** Read a URL as text — wired to the page-reading endpoint. */
+  fetchPage?: (url: string, signal: AbortSignal) => Promise<PageRead>;
+  /** Resolve one query to a video. */
+  resolveVideo?: (query: string, signal: AbortSignal) => Promise<VideoResolution>;
+  /** Build a playlist across queries. */
+  buildPlaylist?: (
+    input: { title: string; queries: string[]; limit?: number },
+    signal: AbortSignal,
+  ) => Promise<{ title: string; items: VideoItem[]; misses: string[] }>;
+  /** Fresh ambient context for long runs. */
+  clock?: () => AmbientContext;
+  /** Coarse location, already resolved by the caller. */
+  geo?: () => GeoLocation | undefined;
 }
 
 export interface HarnessSnapshot {
@@ -191,6 +223,17 @@ export function createAgentRun(options: HarnessOptions): AgentRun {
   };
 
   const emit = (event: AgentEvent) => channel.push(event);
+
+  /**
+   * The agent doing the work.
+   *
+   * A run always has one: the generalist is a real profile, not a null case, so
+   * there is no branch anywhere below that has to ask "is there an agent?".
+   */
+  const agent = options.agent ?? GENERAL_AGENT;
+  const ambient = options.ambient;
+  const agentToolsFor = (role: AgentRole): ToolName[] =>
+    toolsForAgent(role, agent, toolsFor(role).map(spec => spec.name));
 
   const snapshot = (): HarnessSnapshot => ({
     plan: state.plan,
@@ -350,6 +393,12 @@ export function createAgentRun(options: HarnessOptions): AgentRun {
       '',
       ROLE_PROMPTS.orchestrator,
       '',
+      `The team is running as "${agent.name}" — ${agent.tagline}.`,
+      agent.planning,
+      '',
+      agent.curriculum ? curriculumBlock(agent.curriculum, options.goal) : '',
+      ambientBlock(ambient),
+      '',
       skillMenu('orchestrator'),
       '',
       'Return ONLY a <plan> containing JSON, in exactly this shape:',
@@ -450,10 +499,18 @@ export function createAgentRun(options: HarnessOptions): AgentRun {
     let lastText = '';
 
     const allowDelegate = depth < 1 && role !== 'reviewer';
-    const available = toolsFor(role).filter(spec => spec.name !== 'ask_user');
+    const allowedTools = agentToolsFor(role);
+    const available = toolsFor(role).filter(
+      spec => spec.name !== 'ask_user' && (allowedTools.length === 0 || allowedTools.includes(spec.name)),
+    );
 
     const system = [
       ROLE_PROMPTS[role],
+      '',
+      `You are working as "${agent.name}" — ${agent.tagline}.`,
+      agent.voice,
+      '',
+      ambientBlock(ambient),
       '',
       `You are working on one task inside a larger run. Task: ${brief}`,
       params.definitionOfDone ? `The run is done when: ${params.definitionOfDone}` : '',
@@ -650,6 +707,13 @@ export function createAgentRun(options: HarnessOptions): AgentRun {
             ask: askUser,
             search: options.search ?? searchViaBackend,
             inlineLimit: options.inlineLimit,
+            fetchPage: options.fetchPage,
+            resolveVideo: options.resolveVideo,
+            buildPlaylist: options.buildPlaylist,
+            clock: options.clock,
+            geo: options.geo,
+            allowed: allowedTools,
+            publish: artifact => emit({ type: 'artifact.write', at: Date.now(), artifact }),
           });
           emit({
             type: 'tool.end',
@@ -715,6 +779,17 @@ export function createAgentRun(options: HarnessOptions): AgentRun {
         worker: options.chain.worker.id,
         reviewer: options.chain.reviewer.id,
       },
+      agentId: agent.id,
+    });
+
+    emit({
+      type: 'agent',
+      at: Date.now(),
+      agentId: agent.id,
+      name: agent.name,
+      reason: agent.id === GENERAL_AGENT.id ? 'fallback' : options.agentReason ?? 'pinned',
+      matched: options.agentMatched ?? [],
+      tagline: agent.tagline,
     });
 
     const plan = await makePlan();
@@ -816,6 +891,7 @@ export function createAgentRun(options: HarnessOptions): AgentRun {
           system: [
             ROLE_PROMPTS.reviewer,
             '',
+            `This work was produced as "${agent.name}" (${agent.tagline}). Judge it as that reader would.`,
             'You are reviewing a finished body of work against its definition of done.',
             'Reply with <final> containing a short verdict: PASS or FAIL, then at most three concrete',
             'issues (what is missing or wrong, and what would fix it).',
@@ -909,7 +985,18 @@ export function createAgentRun(options: HarnessOptions): AgentRun {
         .join('\n');
 
       const { text } = await call('orchestrator', options.chain.orchestrator, {
-        system: [ROLE_PROMPTS.orchestrator, '', protocolPrompt({ tools: [], allowDelegate: false })].join('\n'),
+        system: [
+          ROLE_PROMPTS.orchestrator,
+          '',
+          `You are writing the final answer as "${agent.name}".`,
+          agent.voice,
+          '',
+          ambientBlock(ambient),
+          '',
+          protocolPrompt({ tools: [], allowDelegate: false }),
+        ]
+          .filter(Boolean)
+          .join('\n'),
         messages: [{ role: 'user', content: finalPrompt }],
         temperature: 0.3,
         maxTokens: 1_800,

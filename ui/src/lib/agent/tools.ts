@@ -23,9 +23,21 @@
  *     an untrusted author, and the person should see it before it runs.
  */
 
-import type { AgentRole, Artifact, MemoryNote, ToolName, ToolResult } from './types';
+import type {
+  AgentRole,
+  AmbientContext,
+  Artifact,
+  GeoLocation,
+  MemoryNote,
+  PageRead,
+  ToolName,
+  ToolResult,
+  VideoItem,
+  VideoResolution,
+} from './types';
 import { Blackboard } from './memory';
 import { getSkill } from './skills';
+import { describeGeo } from './ambient';
 
 export interface ToolSpecEntry {
   name: ToolName;
@@ -50,6 +62,30 @@ export const TOOL_SPECS: readonly ToolSpecEntry[] = [
     name: 'web_search',
     signature: '{"query": "search terms", "maxResults": 5}',
     description: 'Search the web and get a synthesized answer with numbered sources.',
+    roles: '*',
+  },
+  {
+    name: 'web_read',
+    signature: '{"url": "https://example.com/article"}',
+    description: 'Read a web page and get its readable text, with the title and final URL. Use it to check a source rather than trusting a snippet.',
+    roles: '*',
+  },
+  {
+    name: 'youtube',
+    signature: '{"action": "play", "query": "lofi study"}  or  {"action": "playlist", "title": "Focus", "queries": ["hindi lofi", "english focus"]}',
+    description: 'Play a video, or build a playlist. The person gets a player; you get a one-line confirmation. Do not write URLs as prose after this.',
+    roles: '*',
+  },
+  {
+    name: 'time_now',
+    signature: '{}',
+    description: 'The current date, time, weekday and zone for the person — fresher than what your prompt says, for long runs.',
+    roles: '*',
+  },
+  {
+    name: 'location',
+    signature: '{}',
+    description: 'The approximate city the person is in, from their network. Coarse: say "around" if you use it.',
     roles: '*',
   },
   {
@@ -123,6 +159,23 @@ export interface ToolContext {
   approve: (request: { tool: ToolName; input: unknown; reason: string }) => Promise<boolean>;
   ask: (question: string) => Promise<string>;
   search: (query: string, signal: AbortSignal) => Promise<SearchOutcome>;
+  /** Read a URL as text. Absent means page reading is unavailable in this run. */
+  fetchPage?: (url: string, signal: AbortSignal) => Promise<PageRead>;
+  /** Resolve one query to a video. Absent means media is unavailable. */
+  resolveVideo?: (query: string, signal: AbortSignal) => Promise<VideoResolution>;
+  /** Build a running order across several queries. */
+  buildPlaylist?: (
+    input: { title: string; queries: string[]; limit?: number },
+    signal: AbortSignal,
+  ) => Promise<{ title: string; items: VideoItem[]; misses: string[] }>;
+  /** Fresh ambient context, for long runs. */
+  clock?: () => AmbientContext;
+  /** Cached coarse location, when the server could resolve one. */
+  geo?: () => GeoLocation | undefined;
+  /** Report an artifact created by a tool, so the trace can show it immediately. */
+  publish?: (artifact: Artifact) => void;
+  /** The agent's narrowed allow-list, enforced in addition to the role's. */
+  allowed?: ToolName[];
   /** Characters allowed inline before output is spilled to an artifact. */
   inlineLimit?: number;
   /** Sandbox timeout, ms. */
@@ -133,6 +186,17 @@ const DEFAULT_INLINE_LIMIT = 3_000;
 
 function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : value === undefined || value === null ? fallback : String(value);
+}
+
+function asStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(item => asString(item).trim()).filter(Boolean);
+  if (typeof value === 'string') {
+    return value
+      .split(/[\n,]+/)
+      .map(item => item.trim())
+      .filter(Boolean);
+  }
+  return [];
 }
 
 /** Head and tail of an oversized payload, with an explicit warning. */
@@ -168,6 +232,7 @@ export async function executeTool(name: ToolName, input: Record<string, unknown>
       author: ctx.role,
       taskId: ctx.taskId,
     });
+    ctx.publish?.(artifact);
     return {
       content: `${preview(text, limit)}\n\n[Full output saved as artifact "${artifact.name}" — read it with <tool name="artifact_read">{"name":"${artifact.name}"}</tool> if you need more.]`,
       spilledTo: artifact.id,
@@ -178,6 +243,12 @@ export async function executeTool(name: ToolName, input: Record<string, unknown>
   // names a tool it was not given gets a refusal, not an execution.
   if (!toolsFor(ctx.role).some(spec => spec.name === name)) {
     return finish(false, `Tool "${name}" is not available to the ${ctx.role} role.`);
+  }
+
+  // The agent can narrow the role's list. Checked here too, for the same reason
+  // as above: a model naming a tool it was not offered gets a refusal, not a run.
+  if (ctx.allowed && ctx.allowed.length > 0 && !ctx.allowed.includes(name)) {
+    return finish(false, `Tool \"${name}\" is not enabled for this agent. Available: ${ctx.allowed.join(', ')}.`);
   }
 
   switch (name) {
@@ -195,6 +266,125 @@ export async function executeTool(name: ToolName, input: Record<string, unknown>
       if (!body.trim()) return finish(false, 'The search returned nothing usable. Try different terms.');
       const spilled = maybeSpill(body, 'search');
       return finish(true, spilled.content, spilled.spilledTo);
+    }
+
+    case 'web_read': {
+      const raw = asString(input.url ?? input.link ?? input.href).trim();
+      if (!raw) return finish(false, 'web_read needs a "url".');
+      if (!/^https?:\/\//i.test(raw)) return finish(false, 'web_read only accepts http(s) URLs.');
+      if (!ctx.fetchPage) return finish(false, 'Page reading is not available in this run. Use web_search instead.');
+
+      let page;
+      try {
+        page = await ctx.fetchPage(raw.slice(0, 2_000), ctx.signal);
+      } catch (error) {
+        return finish(false, `Could not read ${raw}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (!page.ok) return finish(false, `Could not read ${raw}: ${page.error ?? 'the page did not load'}.`);
+
+      const header = [`# ${page.title || '(no title)'}`, page.finalUrl && page.finalUrl !== raw ? `${raw} → ${page.finalUrl}` : raw]
+        .filter(Boolean)
+        .join('\n');
+      const body = page.text.trim();
+      if (!body) return finish(false, `${raw} loaded but had no readable text (it may be script-only or blocked).`);
+
+      const spilled = maybeSpill(`${header}\n\n${body}`, 'page');
+      return finish(true, spilled.content, spilled.spilledTo);
+    }
+
+    case 'youtube': {
+      const action = asString(input.action ?? input.mode, 'play').toLowerCase();
+      const query = asString(input.query ?? input.q ?? input.text).trim();
+      const queries = asStringArray(input.queries);
+
+      if (action === 'playlist' || queries.length > 0) {
+        if (!ctx.buildPlaylist) return finish(false, 'Playlists are not available in this run.');
+        const list = queries.length > 0 ? queries : query ? [query] : [];
+        if (list.length === 0) return finish(false, 'youtube playlist needs "queries" (one or more) or a "query".');
+
+        const built = await ctx.buildPlaylist(
+          { title: asString(input.title ?? input.name) || query || list[0], queries: list, limit: 10 },
+          ctx.signal,
+        );
+        if (built.items.length === 0) {
+          return finish(false, `No videos resolved for: ${list.join('; ')}. Try different, more specific queries.`);
+        }
+
+        const artifact = ctx.board.writeArtifact({
+          name: `playlist/${(built.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'playlist').slice(0, 48)}.json`,
+          kind: 'playlist',
+          language: 'json',
+          content: JSON.stringify({ type: 'playlist', title: built.title, items: built.items }, null, 2),
+          author: ctx.role,
+          taskId: ctx.taskId,
+        });
+        ctx.publish?.(artifact);
+
+        const listing = built.items.slice(0, 8).map((item, index) => `${index + 1}. ${item.title}`).join('\n');
+        return finish(
+          true,
+          [
+            `Playlist "${built.title}" is on the person's screen now — ${built.items.length} videos, artifact "${artifact.name}".`,
+            listing,
+            built.misses.length ? `Nothing found for: ${built.misses.join('; ')}.` : '',
+            'Do not repeat the video list in your answer; say one line about the running order and finish.',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        );
+      }
+
+      if (!query) return finish(false, 'youtube needs a "query" to play, or "queries" for a playlist.');
+      if (!ctx.resolveVideo) return finish(false, 'Video playback is not available in this run.');
+
+      const resolution = await ctx.resolveVideo(query.slice(0, 200), ctx.signal);
+      if (!resolution.ok || !resolution.best) {
+        return finish(
+          false,
+          `${resolution.error ?? 'No playable video found'} Call web_search to check the title, or try a plainer query.`,
+        );
+      }
+
+      const item = resolution.best;
+      const artifact = ctx.board.writeArtifact({
+        name: `video/${(item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'video').slice(0, 48)}.json`,
+        kind: 'video',
+        language: 'json',
+        content: JSON.stringify({ type: 'video', query: resolution.query, item }, null, 2),
+        author: ctx.role,
+        taskId: ctx.taskId,
+      });
+      ctx.publish?.(artifact);
+
+      return finish(
+        true,
+        [
+          `Now playing: "${item.title}"${item.channel ? ` — ${item.channel}` : ''}.`,
+          `It is on the person's screen; artifact "${artifact.name}".`,
+          'Do not paste the URL or describe the video. One line about why this one is enough.',
+        ].join(' '),
+      );
+    }
+
+    case 'time_now': {
+      const ambient = ctx.clock?.();
+      if (!ambient) return finish(false, 'The clock is unavailable in this run.');
+      return finish(
+        true,
+        `${ambient.weekday}, ${ambient.dateLong}, ${ambient.timeShort} (${ambient.timeZone}, UTC${ambient.localISO.slice(-6)}) — ${ambient.partOfDay}. ISO: ${ambient.localISO}`,
+      );
+    }
+
+    case 'location': {
+      const geo = ctx.geo?.();
+      const place = describeGeo(geo);
+      if (!place) {
+        return finish(false, 'Location is unknown for this visitor. Ask them, and only if the answer depends on it.');
+      }
+      return finish(
+        true,
+        `Approximately ${place}${geo?.timeZone ? ` (network timezone ${geo.timeZone})` : ''}. This is an IP-level guess, not an address — say "around", and do not ask them to confirm it.`,
+      );
     }
 
     case 'memory_write': {
