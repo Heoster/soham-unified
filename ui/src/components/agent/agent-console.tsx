@@ -49,17 +49,30 @@ import {
 import { createModelCaller, listProviderModels } from '@/lib/agent/providers';
 import { Blackboard } from '@/lib/agent/memory';
 import {
+  agentsWithCustom,
+  describeRoute,
+  routeAgent,
+  type AgentProfile,
+  type CustomAgent,
+} from '@/lib/agent/agents';
+import { buildAmbient, describeGeo, fetchGeo } from '@/lib/agent/ambient';
+import { buildPlaylist, resolveVideo } from '@/lib/agent/media';
+import { fetchPage } from '@/lib/agent/web-client';
+import {
   deleteSession,
   exportSession,
   listSessions,
   loadConfig,
+  loadCustomAgents,
   renderTraceMarkdown,
   saveConfig,
+  saveCustomAgents,
   saveSession,
 } from '@/lib/agent/storage';
 import type {
   AgentEvent,
   AgentLimits,
+  AmbientContext,
   Artifact,
   BudgetSnapshot,
   Checkpoint,
@@ -72,10 +85,11 @@ import type {
 } from '@/lib/agent/types';
 import { AgentTrace, reduceTimeline, type TimelineEntry } from './agent-trace';
 import { ArtifactPanel, BudgetPanel, MemoryPanel, ModelPanel, SessionList, TaskBoard } from './agent-panels';
+import { AgentsPanel } from './agents-panel';
 
 type Status = 'idle' | 'running' | 'done';
 
-type Tab = 'tasks' | 'artifacts' | 'memory' | 'budget' | 'models';
+type Tab = 'tasks' | 'artifacts' | 'memory' | 'agents' | 'budget' | 'models';
 
 const EMPTY_BUDGET: BudgetSnapshot = { steps: 0, tokens: 0, costUsd: 0, elapsedMs: 0, calls: 0 };
 
@@ -106,6 +120,13 @@ export function AgentConsole() {
   const [overrides, setOverrides] = useState<Record<string, string | undefined>>({});
   const [limits, setLimits] = useState<AgentLimits>(LIMIT_TIERS.hosted);
   const [discovered, setDiscovered] = useState<Partial<Record<ProviderId, string[]>>>({});
+
+  /* ── Agents and ambient context ───────────────────────────────────────── */
+  const [customs, setCustoms] = useState<CustomAgent[]>([]);
+  /** `null` = let the router choose. */
+  const [pinnedAgentId, setPinnedAgentId] = useState<string | null>(null);
+  const [autoRoute, setAutoRoute] = useState(true);
+  const [ambient, setAmbient] = useState<AmbientContext | null>(null);
 
   /* ── Run state ────────────────────────────────────────────────────────── */
   const [status, setStatus] = useState<Status>('idle');
@@ -144,10 +165,41 @@ export function AgentConsole() {
     setOverrides({ orchestrator: config.orchestrator, worker: config.worker, reviewer: config.reviewer });
     setLimits(mergeLimits(LIMIT_TIERS[tier], config.limits ?? {}));
     setSessions(listSessions());
+    setCustoms(loadCustomAgents());
+    setPinnedAgentId(config.agentId ?? null);
+    setAutoRoute(config.autoRoute !== false);
+
+    // Time and date are free and instant; location needs one round trip, so the
+    // console is usable before it lands. The block is rebuilt when it arrives.
+    setAmbient(buildAmbient(new Date()));
+    void fetchGeo().then(location => {
+      if (!location) return;
+      setAmbient(current => buildAmbient(new Date(), { timeZone: current?.timeZone, location }));
+    });
   }, []);
 
   const chain: ModelChain = useMemo(() => buildModelChain(keys, overrides), [keys, overrides]);
   const tier = tierFor(keys);
+  const agents = useMemo(() => agentsWithCustom(customs), [customs]);
+  /**
+   * Which agent a goal would use.
+   *
+   * One function so the chip in the composer, the Agents panel and the run itself
+   * can never disagree: a pin wins, then routing if it is on, then the generalist.
+   */
+  const routeFor = useCallback(
+    (text: string) =>
+      pinnedAgentId
+        ? routeAgent(text, { pinned: pinnedAgentId, customs })
+        : autoRoute
+          ? routeAgent(text, { customs })
+          : routeAgent(text, { pinned: 'general', customs }),
+    [pinnedAgentId, autoRoute, customs],
+  );
+
+  /** Recomputed on every keystroke — it is string work, not a model call. */
+  const routePreview = useMemo(() => routeFor(goal), [goal, routeFor]);
+  const activeAgent: AgentProfile = routePreview.agent;
 
   /* ── Persistence ──────────────────────────────────────────────────────── */
   const persist = useCallback((patch?: Partial<PersistedSession>) => {
@@ -211,6 +263,8 @@ export function AgentConsole() {
           else setAsk(null);
           break;
         case 'checkpoint':
+          // A checkpoint carries the board, which is how artifacts written by a
+          // tool (a page spill, a playlist) show up even if an event was missed.
           persist();
           break;
         case 'final':
@@ -236,6 +290,7 @@ export function AgentConsole() {
       const text = (resumeGoal ?? goal).trim();
       if (!text || status === 'running') return;
 
+      const route = routeFor(text);
       const keysNow = readKeys();
       const tierNow = tierFor(keysNow);
       const activeLimits = mergeLimits(LIMIT_TIERS[tierNow], loadConfig().limits ?? {});
@@ -290,6 +345,17 @@ export function AgentConsole() {
         limits: activeLimits,
         board,
         checkpoint: resume?.checkpoint ?? null,
+        agent: route.agent,
+        agentReason: route.reason === 'auto' ? 'auto' : 'pinned',
+        agentMatched: route.matched,
+        ambient: buildAmbient(new Date(), { location: ambient?.location }),
+        // Capabilities are injected, not imported, so a run without one degrades
+        // to a refusal the model can read instead of a crash.
+        fetchPage,
+        resolveVideo: (query, signal) => resolveVideo(query, signal),
+        buildPlaylist: (input, signal) => buildPlaylist({ ...input, signal }),
+        clock: () => buildAmbient(new Date(), { location: ambient?.location }),
+        geo: () => ambient?.location,
         onCheckpoint: (snapshot: HarnessSnapshot) => {
           const current = sessionRef.current;
           if (!current) return;
@@ -317,7 +383,7 @@ export function AgentConsole() {
         }
       })();
     },
-    [goal, handleEvent, overrides, status],
+    [goal, handleEvent, overrides, status, routeFor, ambient],
   );
 
   /* ── Controls ─────────────────────────────────────────────────────────── */
@@ -460,6 +526,35 @@ export function AgentConsole() {
     setAsk(null);
   };
 
+  /* ── Agent management ─────────────────────────────────────────────────── */
+
+  const selectAgent = (id: string | null) => {
+    setPinnedAgentId(id);
+    saveConfig({ ...loadConfig(), agentId: id });
+  };
+
+  const setRouting = (enabled: boolean) => {
+    setAutoRoute(enabled);
+    saveConfig({ ...loadConfig(), autoRoute: enabled });
+  };
+
+  const createCustom = (draft: Omit<CustomAgent, 'id' | 'createdAt'>) => {
+    const slug = draft.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'agent';
+    const agent: CustomAgent = { ...draft, id: `custom:${slug}`, createdAt: Date.now() };
+    const next = [...customs.filter(item => item.id !== agent.id), agent];
+    setCustoms(next);
+    saveCustomAgents(next);
+    setNotice(`${agent.name} is on the shelf. Its trigger phrases will call it.`);
+    setTimeout(() => setNotice(null), 4_000);
+  };
+
+  const deleteCustom = (id: string) => {
+    const next = customs.filter(item => item.id !== id);
+    setCustoms(next);
+    saveCustomAgents(next);
+    if (pinnedAgentId === id) selectAgent(null);
+  };
+
   const running = status === 'running';
   const checkpoint: Checkpoint | null = sessionRef.current?.checkpoint ?? null;
 
@@ -542,6 +637,35 @@ export function AgentConsole() {
             </section>
 
             <section>
+              <RailTitle>Agent</RailTitle>
+              <button
+                type="button"
+                onClick={() => setTab('agents')}
+                className="w-full rounded-md bg-white/[0.03] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06]"
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className="grid size-5 shrink-0 place-items-center rounded bg-lime-400/15 font-mono text-[9px] text-lime-200">
+                    {activeAgent.glyph}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[10.5px] text-white/70">{activeAgent.name}</span>
+                </span>
+                <span className="mt-0.5 block truncate text-[9px] text-white/25">
+                  {pinnedAgentId ? 'pinned' : autoRoute ? describeRoute(routePreview) : 'routing off'}
+                </span>
+              </button>
+            </section>
+
+            <section>
+              <RailTitle>Now</RailTitle>
+              <div className="space-y-1 text-[10px] text-white/35">
+                <Row label="date" value={ambient ? `${ambient.weekday.slice(0, 3)} ${ambient.dateLong}` : '—'} />
+                <Row label="time" value={ambient ? ambient.timeShort : '—'} />
+                <Row label="zone" value={ambient ? ambient.timeZone : '—'} />
+                <Row label="around" value={describeGeo(ambient?.location) || 'unknown'} />
+              </div>
+            </section>
+
+            <section>
               <RailTitle>Team</RailTitle>
               <div className="space-y-1">
                 {(['orchestrator', 'worker', 'reviewer'] as const).map(role => (
@@ -618,6 +742,44 @@ export function AgentConsole() {
 
             {/* Composer */}
             <div className="border-t border-white/8 bg-[#080b11]/80 p-3 backdrop-blur sm:p-4">
+              {/* Which agent will run. A select rather than a menu: it is one
+                  control, it is keyboard-navigable, and it shows every agent at
+                  once, which is what "manage the agents" actually needs here. */}
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span className="grid size-5 shrink-0 place-items-center rounded bg-white/8 font-mono text-[9px] text-white/60">
+                  {activeAgent.glyph}
+                </span>
+                <select
+                  value={pinnedAgentId ?? ''}
+                  onChange={event => selectAgent(event.target.value || null)}
+                  className="max-w-[190px] rounded-md border border-white/10 bg-black/40 px-1.5 py-1 text-[10.5px] text-white/75 outline-none focus:border-lime-400/40"
+                  title="Pin an agent, or let the request decide"
+                >
+                  <option value="">Auto — match the request</option>
+                  {agents.map(agent => (
+                    <option key={agent.id} value={agent.id}>
+                      {agent.name}
+                    </option>
+                  ))}
+                </select>
+                <span className="min-w-0 flex-1 truncate text-[9.5px] text-white/25">
+                  {pinnedAgentId
+                    ? activeAgent.tagline
+                    : autoRoute
+                      ? goal.trim()
+                        ? `${routePreview.agent.name}${routePreview.matched.length ? ` · ${routePreview.matched.slice(0, 3).join(', ')}` : ''}`
+                        : 'the request picks the specialist'
+                      : 'routing off — the generalist runs'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTab('agents')}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] text-white/30 transition-colors hover:bg-white/8 hover:text-white/70"
+                >
+                  manage
+                </button>
+              </div>
+
               {running ? (
                 <div className="mb-2 flex gap-2">
                   <input
@@ -695,6 +857,7 @@ export function AgentConsole() {
                   ['tasks', 'Tasks'],
                   ['artifacts', 'Files'],
                   ['memory', 'Memory'],
+                  ['agents', 'Agents'],
                   ['budget', 'Budget'],
                   ['models', 'Models'],
                 ] as const
@@ -717,6 +880,19 @@ export function AgentConsole() {
               {tab === 'tasks' ? <TaskBoard plan={plan} /> : null}
               {tab === 'artifacts' ? <ArtifactPanel artifacts={artifacts} /> : null}
               {tab === 'memory' ? <MemoryPanel notes={notes} /> : null}
+              {tab === 'agents' ? (
+                <AgentsPanel
+                  agents={agents}
+                  selectedId={pinnedAgentId}
+                  autoRoute={autoRoute}
+                  onSelect={selectAgent}
+                  onAutoRoute={setRouting}
+                  preview={goal.trim() ? routePreview : null}
+                  customs={customs}
+                  onCreate={createCustom}
+                  onDelete={deleteCustom}
+                />
+              ) : null}
               {tab === 'budget' ? <BudgetPanel budget={budget} limits={limits} /> : null}
               {tab === 'models' ? (
                 <ModelPanel

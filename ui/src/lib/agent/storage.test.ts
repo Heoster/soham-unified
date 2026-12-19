@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  MAX_CUSTOM_AGENTS,
   MAX_SESSIONS,
   clearAllSessions,
   deleteSession,
@@ -13,7 +14,10 @@ import {
   importSession,
   listSessions,
   loadConfig,
+  loadCustomAgents,
   loadStore,
+  sanitizeCustomAgents,
+  saveCustomAgents,
   renderTraceMarkdown,
   saveConfig,
   saveSession,
@@ -193,5 +197,56 @@ describe('renderTraceMarkdown', () => {
     expect(markdown).toContain('careful');
     expect(markdown).toContain('the answer');
     expect(markdown).toContain('Ended: finished');
+  });
+});
+
+describe('custom agents on the device', () => {
+  beforeEach(() => {
+    globalThis.localStorage?.clear();
+  });
+
+  it('round-trips a profile', () => {
+    saveCustomAgents([
+      {
+        id: 'custom:coach',
+        name: 'Coach',
+        tagline: 'Mock rounds',
+        voice: 'Ask one question at a time.',
+        triggers: ['mock interview'],
+        createdAt: 1,
+      },
+    ]);
+    const loaded = loadCustomAgents();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].name).toBe('Coach');
+  });
+
+  it('repairs a profile with no id or a bad id', () => {
+    const agents = sanitizeCustomAgents([
+      { name: 'No Id', triggers: ['x'] },
+      { id: 'not-prefixed', name: 'Bad id' },
+      { name: '   ', triggers: ['x'] },
+    ]);
+    expect(agents.map(agent => agent.id)).toEqual(['custom:no-id', 'custom:not-prefixed']);
+  });
+
+  it('drops duplicates and caps the shelf', () => {
+    const many = Array.from({ length: MAX_CUSTOM_AGENTS + 5 }, (_, index) => ({
+      id: `custom:agent-${index}`,
+      name: `Agent ${index}`,
+    }));
+    expect(sanitizeCustomAgents([...many, ...many]).length).toBeLessThanOrEqual(MAX_CUSTOM_AGENTS);
+  });
+
+  it('survives junk in storage', () => {
+    localStorage.setItem('soham.agent.agents.v1', '{not json');
+    expect(loadCustomAgents()).toEqual([]);
+    localStorage.setItem('soham.agent.agents.v1', '{"a":1}');
+    expect(loadCustomAgents()).toEqual([]);
+  });
+
+  it('keeps the pinned agent and routing flag in config', () => {
+    saveConfig({ agentId: 'board12', autoRoute: false });
+    expect(loadConfig()).toMatchObject({ agentId: 'board12', autoRoute: false });
   });
 });

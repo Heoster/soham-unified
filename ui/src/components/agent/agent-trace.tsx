@@ -41,8 +41,11 @@ import {
 
 import { cn } from '@/lib/utils';
 import type { AgentEvent, AgentRole, Artifact, Plan, ToolName } from '@/lib/agent/types';
+import { parseMediaArtifact } from '@/lib/agent/media';
+import { PlaylistPlayer, VideoEmbed } from './media-embed';
 
 export type TimelineEntry =
+  | { kind: 'agent'; at: number; agentId: string; name: string; tagline?: string; matched: string[]; reason: 'auto' | 'pinned' | 'fallback' }
   | { kind: 'plan'; at: number; plan: Plan }
   | { kind: 'task'; at: number; taskId: string; title: string; role: AgentRole; brief: string; status: 'running' | 'done' | 'failed'; summary?: string }
   | { kind: 'think'; at: number; taskId?: string; text: string }
@@ -58,6 +61,20 @@ export type TimelineEntry =
 /** Fold a raw event into the timeline, keeping the list readable. */
 export function reduceTimeline(entries: TimelineEntry[], event: AgentEvent): TimelineEntry[] {
   switch (event.type) {
+    case 'agent':
+      return [
+        ...entries,
+        {
+          kind: 'agent',
+          at: event.at,
+          agentId: event.agentId,
+          name: event.name,
+          tagline: event.tagline,
+          matched: event.matched,
+          reason: event.reason,
+        },
+      ];
+
     case 'plan':
       return [...entries, { kind: 'plan', at: event.at, plan: event.plan }];
 
@@ -331,16 +348,50 @@ function ToolCard({ entry }: { entry: Extract<TimelineEntry, { kind: 'tool' }> }
 }
 
 function ArtifactCard({ artifact, at }: { artifact: Artifact; at: number }) {
+  const media = parseMediaArtifact(artifact);
+  const isMedia = Boolean(media);
+
   return (
-    <div className="rounded-xl border border-cyan-400/25 bg-cyan-400/[0.05] p-2.5">
+    <div className={cn('rounded-xl border p-2.5', isMedia ? 'border-fuchsia-400/25 bg-fuchsia-400/[0.05]' : 'border-cyan-400/25 bg-cyan-400/[0.05]')}>
       <div className="flex items-center gap-2">
-        <FileCode2 className="size-3.5 text-cyan-300" />
-        <span className="font-mono text-[11.5px] text-white/80">{artifact.name}</span>
-        <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-white/35">
+        <FileCode2 className={cn('size-3.5', isMedia ? 'text-fuchsia-300' : 'text-cyan-300')} />
+        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-white/80">{artifact.name}</span>
+        <span className="shrink-0 rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-white/35">
           {artifact.kind} · v{artifact.version}
         </span>
-        <span className="ml-auto shrink-0">
+        <span className="shrink-0">
           <Stamp at={at} />
+        </span>
+      </div>
+
+      {media ? (
+        <div className="mt-2">
+          {media.type === 'video' ? <VideoEmbed item={media.item} /> : <PlaylistPlayer title={media.title} items={media.items} />}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AgentCard({ entry }: { entry: Extract<TimelineEntry, { kind: 'agent' }> }) {
+  const label =
+    entry.reason === 'pinned' ? 'Pinned' : entry.reason === 'auto' ? 'Routed by request' : 'No specialist matched';
+
+  return (
+    <div className="rounded-xl border border-lime-400/25 bg-lime-400/[0.05] p-2.5">
+      <div className="flex items-center gap-2">
+        <span className="grid size-6 place-items-center rounded bg-lime-400/15 font-mono text-[10px] text-lime-200">
+          {entry.agentId.slice(0, 2).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[11.5px] text-white/85">{entry.name}</p>
+          <p className="truncate text-[9.5px] text-white/35">
+            {label}
+            {entry.matched.length ? ` · ${entry.matched.slice(0, 4).join(', ')}` : ''}
+          </p>
+        </div>
+        <span className="shrink-0">
+          <Stamp at={entry.at} />
         </span>
       </div>
     </div>
@@ -368,6 +419,8 @@ export const AgentTrace = memo(function AgentTrace({ entries, streaming, autoScr
     <div className="space-y-2">
       {entries.map((entry, index) => {
         switch (entry.kind) {
+          case 'agent':
+            return <AgentCard key={index} entry={entry} />;
           case 'plan':
             return <PlanCard key={index} plan={entry.plan} at={entry.at} />;
 

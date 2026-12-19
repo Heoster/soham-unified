@@ -29,6 +29,10 @@ import type { AgentRole, Plan, PlannedTask, ToolName } from './types';
 /** Tools a model may name. Anything else is a protocol violation, not a tool. */
 export const TOOL_NAMES: readonly ToolName[] = [
   'web_search',
+  'web_read',
+  'youtube',
+  'time_now',
+  'location',
   'memory_write',
   'memory_read',
   'artifact_write',

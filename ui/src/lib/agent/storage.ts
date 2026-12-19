@@ -23,10 +23,13 @@
  *      the oldest finished sessions and try once more before giving up.
  */
 
-import type { AgentEvent, AgentLimits, PersistedSession } from './types';
+import type { AgentEvent, AgentLimits, PersistedSession, ToolName } from './types';
+import type { CustomAgent } from './agents';
 
 const STORE_KEY = 'soham.agent.sessions.v1';
 const CONFIG_KEY = 'soham.agent.config.v1';
+/** Custom agent profiles, kept out of the session store on purpose. */
+export const CUSTOM_AGENTS_KEY = 'soham.agent.agents.v1';
 const VERSION = 1;
 
 /** Sessions kept. Old ones are pruned without asking; they are scratch work. */
@@ -203,6 +206,77 @@ export interface AgentConfig {
   limits?: Partial<AgentLimits>;
   /** Pause between steps — useful when watching a run rather than reading it. */
   stepMode?: boolean;
+  /** The agent to pin, or `null`/absent to route automatically. */
+  agentId?: string | null;
+  /** Whether the router chooses, defaulting to on. */
+  autoRoute?: boolean;
+}
+
+/* ─── Custom agents ───────────────────────────────────────────────────────── */
+
+/**
+ * A person's own profiles, kept apart from the session store.
+ *
+ * They are configuration, not history: a custom agent should survive clearing
+ * sessions, and losing a run should never lose the agent that ran it. The cap is
+ * deliberately small — this is a shelf of specialists, not a directory.
+ */
+export const MAX_CUSTOM_AGENTS = 24;
+
+/** Validation lives with persistence so a corrupt entry can never reach routing. */
+export function sanitizeCustomAgents(value: unknown): CustomAgent[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const agents: CustomAgent[] = [];
+
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue;
+    const raw = entry as Record<string, unknown>;
+    const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 60) : '';
+    if (!name) continue;
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 80) : `custom:${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const triggers = Array.isArray(raw.triggers)
+      ? raw.triggers.filter((trigger): trigger is string => typeof trigger === 'string').map(trigger => trigger.trim().toLowerCase()).filter(Boolean).slice(0, 40)
+      : [];
+    const tools = Array.isArray(raw.tools)
+      ? raw.tools.filter((tool): tool is ToolName => typeof tool === 'string').slice(0, 20)
+      : undefined;
+
+    agents.push({
+      id: id.startsWith('custom:') ? id : `custom:${id}`,
+      name,
+      tagline: typeof raw.tagline === 'string' ? raw.tagline.trim().slice(0, 140) : '',
+      voice: typeof raw.voice === 'string' ? raw.voice.slice(0, 2_000) : '',
+      triggers,
+      glyph: typeof raw.glyph === 'string' ? raw.glyph.slice(0, 2) : undefined,
+      tools,
+      createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+    });
+  }
+
+  return agents.slice(0, MAX_CUSTOM_AGENTS);
+}
+
+export function loadCustomAgents(): CustomAgent[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CUSTOM_AGENTS_KEY);
+    return raw ? sanitizeCustomAgents(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomAgents(agents: CustomAgent[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(CUSTOM_AGENTS_KEY, JSON.stringify(sanitizeCustomAgents(agents)));
+  } catch {
+    /* the in-memory list still works for this session */
+  }
 }
 
 export function loadConfig(): AgentConfig {

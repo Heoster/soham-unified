@@ -35,6 +35,8 @@ import {
 import { cn } from '@/lib/utils';
 import { maskKey, MODEL_CATALOG, modelsFor, type KeyMap } from '@/lib/agent/models';
 import type { AgentLimits, Artifact, BudgetSnapshot, MemoryNote, ModelChain, Plan, ProviderId, PersistedSession } from '@/lib/agent/types';
+import { parseMediaArtifact } from '@/lib/agent/media';
+import { PlaylistPlayer, VideoEmbed } from './media-embed';
 
 /* ─── Budget ──────────────────────────────────────────────────────────────── */
 
@@ -128,6 +130,13 @@ export function ArtifactPanel({ artifacts }: { artifacts: Artifact[] }) {
     [artifacts, selectedId],
   );
 
+  /**
+   * A video artifact is not text, so the default `<pre>` would show a wall of
+   * JSON where a player belongs. Parsing decides which of the two it is, and an
+   * unparsable media artifact falls back to the text view rather than nothing.
+   */
+  const media = useMemo(() => (selected ? parseMediaArtifact(selected) : null), [selected]);
+
   if (artifacts.length === 0) {
     return <p className="text-[11.5px] text-white/35">Nothing produced yet. Artifacts appear here as agents write them.</p>;
   }
@@ -184,9 +193,19 @@ export function ArtifactPanel({ artifacts }: { artifacts: Artifact[] }) {
               <Download className="size-3" />
             </button>
           </div>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap p-2 font-mono text-[10.5px] leading-relaxed text-white/65">
-            {selected.content}
-          </pre>
+          {media ? (
+            <div className="p-2">
+              {media.type === 'video' ? (
+                <VideoEmbed item={media.item} />
+              ) : (
+                <PlaylistPlayer title={media.title} items={media.items} />
+              )}
+            </div>
+          ) : (
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap p-2 font-mono text-[10.5px] leading-relaxed text-white/65">
+              {selected.content}
+            </pre>
+          )}
         </div>
       ) : null}
     </div>
