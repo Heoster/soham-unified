@@ -26,7 +26,8 @@
     "test:pinecone": "node -r ts-node/register/transpile-only scripts/test-pinecone.ts && node -r ts-node/register/transpile-only scripts/test-embeddings.ts && node -r ts-node/register/transpile-only scripts/test-rag.ts",
     "test:token-fallback": "node -r ts-node/register/transpile-only scripts/test-token-fallback.ts",
     "test:grounding": "node -r ts-node/register/transpile-only scripts/test-grounding.ts",
-    "test:device-memory": "node -r ts-node/register/transpile-only scripts/test-device-memory.ts"
+    "test:device-memory": "node -r ts-node/register/transpile-only scripts/test-device-memory.ts",
+    "test:identity": "node -r ts-node/register/transpile-only scripts/test-user-identity.ts"
   },
   "dependencies": {
     "@types/compression": "^1.8.1",

@@ -68,6 +68,8 @@ export interface DBMessage {
   degradedLayers?: unknown;
   /** Why a sign-in could not be checked: 'invalid' | 'unavailable'. */
   identityIssue?: unknown;
+  /** The precise cause: PROJECT_MISMATCH, TOKEN_EXPIRED, … */
+  identityCode?: unknown;
   /** Why this model answered: 'requested' | 'auto' | 'fallback'. */
   routeReason?: unknown;
   /** Machine code behind a failed reply. */

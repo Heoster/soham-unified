@@ -30,6 +30,7 @@ import type { Request, Response } from 'express';
 import * as os from 'os';
 import { getModelRegistry } from '../routing/model-registry';
 import { isValidBearer } from '../utils/auth';
+import { describeIdentityConfig } from '../middleware/user-identity';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -66,6 +67,22 @@ interface HealthReport {
   providers: Record<string, ProviderHealth>;
   search: Record<string, ProviderHealth>;
   memory: Record<string, ProviderHealth>;
+  /**
+   * Who this server believes a request is.
+   *
+   * Given its own block because it is the one dependency whose failure is
+   * silent: a misconfigured verifier makes every signed-in turn anonymous while
+   * chat, streaming and the UI all look healthy.
+   */
+  identity: {
+    provider: 'firebase' | 'supabase';
+    ready: boolean;
+    /** The environment contradicts itself — see `describeIdentityConfig`. */
+    mismatch: boolean;
+    project?: string;
+    problem?: string;
+    hint?: string;
+  };
   image: Record<string, ProviderHealth>;
   voice: Record<string, ProviderHealth>;
   models: {
@@ -355,6 +372,7 @@ const ALL_ENDPOINTS: EndpointHealth[] = [
   { method: 'GET',  path: '/api/health/live',         category: 'system',   status: 'registered', description: 'Liveness probe for process supervisor' },
   { method: 'GET',  path: '/api/health/ready',        category: 'system',   status: 'registered', description: 'Readiness probe requiring at least one configured active model' },
   { method: 'GET',  path: '/api/health/services',     category: 'system',   status: 'registered', description: 'Detailed provider and domain-service checks' },
+  { method: 'GET',  path: '/api/whoami',              category: 'system',   status: 'registered', description: 'Whether this request\'s user token verified, its uid, and why not' },
   // Chat
   { method: 'POST', path: '/api/chat',                category: 'chat',     status: 'registered', description: 'Main chat — full orchestration pipeline' },
   { method: 'POST', path: '/api/chat/personality',    category: 'chat',     status: 'registered', description: 'Chat with user personality + memory system' },
@@ -406,12 +424,19 @@ export async function healthHandler(req: Request, res: Response): Promise<void> 
   // (configured credentials, memory, model catalog) and requires the API key.
   if (!authed) {
     res.setHeader('Cache-Control', 'no-store');
+    /*
+     * Provider name and readiness only — no project id, no problems, no hints.
+     * Enough for a signed-out page to know whether accounts *can* work here,
+     * which is the one thing a visitor can act on.
+     */
+    const publicIdentity = describeIdentityConfig();
     res.status(200).json({
       status: 'ok',
       service: 'soham-backend',
       version: '1.0.0',
       uptimeSeconds: Math.floor(process.uptime()),
       checkedAt: new Date().toISOString(),
+      identity: { provider: publicIdentity.provider, ready: publicIdentity.ready },
       note: 'Minimal public health. Send Authorization: Bearer <SOHAM_API_KEY> for the full report.',
     });
     return;
@@ -633,6 +658,16 @@ export async function healthHandler(req: Request, res: Response): Promise<void> 
     })),
   };
 
+  const identityDescription = describeIdentityConfig();
+  const identity: HealthReport['identity'] = {
+    provider: identityDescription.provider,
+    ready: identityDescription.ready,
+    mismatch: identityDescription.mismatch,
+    project: identityDescription.project,
+    problem: identityDescription.problem,
+    hint: identityDescription.hint,
+  };
+
   const endpoints: EndpointHealth[] = ALL_ENDPOINTS;
 
   // ── Summary ──────────────────────────────────────────────────────────────────
@@ -649,9 +684,16 @@ export async function healthHandler(req: Request, res: Response): Promise<void> 
   const countDown     = allProviders.filter(p => p.status === 'down').length;
 
   const requiredDown = allProviders.filter(p => p.required && p.status === 'down').length;
+  /*
+   * Identity gets a vote. A server that cannot check a single token is not
+   * healthy, even though every request still returns 200 — it is serving the
+   * whole product anonymously, which is the failure this report exists to make
+   * visible.
+   */
+  const identityBroken = identity.mismatch || !identity.ready;
   const overallStatus: HealthStatus =
     requiredDown > 0 ? 'down' :
-    countDown > 0 || models.available === 0 ? 'degraded' :
+    countDown > 0 || models.available === 0 || identityBroken ? 'degraded' :
     'ok';
 
   const summary: HealthSummary = {
@@ -675,6 +717,7 @@ export async function healthHandler(req: Request, res: Response): Promise<void> 
     providers,
     search,
     memory,
+    identity,
     image,
     voice,
     models,

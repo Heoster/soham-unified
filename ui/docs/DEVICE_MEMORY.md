@@ -167,7 +167,8 @@ not be checked — and it is now honest about it:
 | Conversation so far | read from the browser payload (§3.5) |
 | New memories | written to the **device** store, via `/api/device/memory/turn` |
 | What is stored server-side | nothing |
-| `done` event | `degradedLayers: ['identity']` plus `identityIssue: 'invalid' \| 'unavailable'` |
+| `done` event | `degradedLayers: ['identity']`, `identityIssue: 'invalid' \| 'unavailable'`, and `identityCode` naming the cause (`PROJECT_MISMATCH`, `TOKEN_EXPIRED`, …) |
+| Diagnosing it | `GET /api/whoami` with the same `X-User-Token`; `GET /api/health` → `identity` block; one console line per page |
 
 The client also renews the ID token once (throttled to five minutes) after such a
 turn. A stale token is the common cause, and the refresh in `soham-fetch` never

@@ -32,7 +32,23 @@ async function checkAndIncrement(userId: string): Promise<{ allowed: boolean; us
 
 export async function generateImageHandler(req: Request, res: Response): Promise<void> {
   try {
-    const { prompt, userId, style } = req.body;
+    const { prompt, style } = req.body;
+    /*
+     * Identity comes from the verified token, never from the body.
+     *
+     * The body used to be the only source, which let one browser spend another
+     * account's daily image quota — and fed an unverified string into anything
+     * downstream that keyed on `userId`. A verified request is attributed to the
+     * uid the server checked; a mismatch is refused rather than silently
+     * re-attributed. Without a token this stays the anonymous label it always
+     * was: it buys quota, not access to anyone's data.
+     */
+    const claimedUserId = typeof req.body?.userId === 'string' ? req.body.userId : '';
+    const userId = req.verifiedUserId ?? claimedUserId;
+    if (req.verifiedUserId && claimedUserId && claimedUserId !== req.verifiedUserId) {
+      res.status(403).json({ success: false, error: 'USER_ID_MISMATCH' });
+      return;
+    }
     if (!prompt || typeof prompt !== "string" || prompt.trim().length === 0) {
       res.status(400).json({ success: false, error: "Prompt is required" });
       return;

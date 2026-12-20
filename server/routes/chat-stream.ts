@@ -555,6 +555,7 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
       responseTime: `${Date.now() - startTime}ms`,
       ...(degradedLayers.length > 0 && { degradedLayers }),
       ...(req.identityDegraded && { identityIssue: req.identityDegraded }),
+      ...(req.identityCode && { identityCode: req.identityCode }),
       ...(failedAttempts > 0 && { failedAttempts }),
     });
     sseEnd(res);

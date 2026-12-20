@@ -110,6 +110,12 @@ jobs:
       - name: Run device memory and history-order checks (mocked)
         run: npm run test:device-memory
 
+      # Real RS256 signatures against a locally generated key set: proves a
+      # token for X names X (and only X), that every rejection has its own code,
+      # and that a misconfigured verifier blames itself instead of the browser.
+      - name: Run user identity signature and routing checks
+        run: npm run test:identity
+
       # Render may omit devDependencies; postinstall must still compile.
       - name: Verify production-only install and build
         run: npm ci --omit=dev && npm run typecheck && npm run build

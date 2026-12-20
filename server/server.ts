@@ -1,4 +1,5 @@
-import { userIdentityMiddleware } from './middleware/user-identity';
+import { userIdentityMiddleware, logIdentityConfig } from './middleware/user-identity';
+import { whoamiHandler } from './routes/whoami';
 /**
  * SOHAM Backend Server — Production Entry Point
  * ─────────────────────────────────────────────────────────────────────────────
@@ -240,6 +241,16 @@ app.get('/api/health/live', healthLiveHandler);
 app.get('/api/health/ready', healthReadyHandler);
 app.get('/api/health/services', healthHandler);
 
+/**
+ * Which authority the server verifies against, and whether the token this
+ * browser just sent was accepted.
+ *
+ * Public on the same terms as `/api/health`: it needs the service API key like
+ * every other route, and it returns nothing but the caller's own uid and the
+ * public project id.
+ */
+app.get('/api/whoami', whoamiHandler);
+
 // ── Chat (60s timeout) ─────────────────────────────────────────────────────────
 app.post('/api/chat',             withTimeout(chatHandler,            60_000));
 app.post('/api/chat/personality', withTimeout(chatPersonalityHandler, 60_000));
@@ -324,7 +335,8 @@ app.delete('/api/documents/:id',   withTimeout(deleteDocumentHandler,  60_000));
 // ── 405 Method Not Allowed ────────────────────────────────────────────────────
 // Catches requests to known paths with the wrong HTTP method
 const knownPaths = new Set([
-  '/api/health', '/api/health/live', '/api/health/ready', '/api/health/services', '/api/chat', '/api/chat/personality', '/api/chat/stream',
+  '/api/health', '/api/health/live', '/api/health/ready', '/api/health/services', '/api/whoami',
+  '/api/chat', '/api/chat/personality', '/api/chat/stream',
   '/api/ai/search', '/api/ai/solve', '/api/ai/summarize', '/api/ai/play-video',
   '/api/ai/image-solver', '/api/ai/pdf-analyzer',
   '/api/ai/translate', '/api/ai/sentiment', '/api/ai/classify',
@@ -438,6 +450,12 @@ process.on('unhandledRejection', (reason) => {
 const server = http.createServer(app);
 
 server.listen(PORT, () => {
+  /*
+   * Say at boot what identity will be checked against. Chat degrades to
+   * anonymous when this is wrong, so nothing else in the product fails — which
+   * is precisely why the misconfiguration has to announce itself.
+   */
+  logIdentityConfig();
   logger.info('SOHAM backend started', {
     port: PORT,
     env: process.env.NODE_ENV ?? 'development',

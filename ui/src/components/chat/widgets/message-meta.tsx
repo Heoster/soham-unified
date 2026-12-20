@@ -29,6 +29,8 @@ interface MessageMetaProps {
   responseTime?: string;
   agentTools?: string[];
   degradedLayers?: string[];
+  /** The precise cause behind a degraded sign-in (PROJECT_MISMATCH, …). */
+  identityCode?: string;
   /** Why this model answered: 'requested' | 'auto' | 'fallback'. */
   routeReason?: 'requested' | 'auto' | 'fallback';
   className?: string;
@@ -57,6 +59,7 @@ export function MessageMeta({
   responseTime,
   agentTools,
   degradedLayers,
+  identityCode,
   routeReason,
   className,
 }: MessageMetaProps) {
@@ -99,6 +102,9 @@ export function MessageMeta({
         <div
           className="flex items-start gap-2 rounded-md border-l-[3px] border-amber-500/70 bg-amber-500/[0.07] py-1.5 pl-2.5 pr-1.5 text-[11px] text-amber-700 dark:text-amber-300"
           role="status"
+          // The machine reason, on hover: "couldn't be verified" is not
+          // something anyone can act on, and this is where support looks first.
+          title={identityDegraded && identityCode ? `Identity: ${identityCode}` : undefined}
         >
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
           <p className="min-w-0 flex-1 leading-snug">{degradedCopy}</p>

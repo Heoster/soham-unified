@@ -65,6 +65,7 @@ interface ChatPanelProps {
         | 'responseTime'
         | 'degradedLayers'
         | 'identityIssue'
+        | 'identityCode'
         | 'routeReason'
         | 'errorCode'
         | 'failed'
@@ -101,6 +102,8 @@ interface SSEEvent {
   degradedLayers?: string[];
   /** `done` — why a sign-in could not be checked ('invalid' | 'unavailable'). */
   identityIssue?: 'invalid' | 'unavailable';
+  /** `done` — the precise cause (PROJECT_MISMATCH, TOKEN_EXPIRED, …). */
+  identityCode?: string;
   /** `done` — why this model answered ('requested' | 'auto' | 'fallback'). */
   routeReason?: 'requested' | 'auto' | 'fallback';
   /** `error` — machine code behind a failed turn (e.g. STREAM_FAILED). */
@@ -132,6 +135,8 @@ interface SSEEvent {
  */
 const IDENTITY_REFRESH_INTERVAL_MS = 5 * 60_000;
 let lastIdentityRefreshMs = 0;
+/** The console line about identity is worth saying once per page, not per turn. */
+let identityDegradedLogged = false;
 
 function refreshIdentityAfterDegradedTurn(user: {getIdToken: (force?: boolean) => Promise<string>} | null): void {
   if (!user) return;
@@ -240,6 +245,7 @@ async function streamFromBackend(
   responseTime?: string;
   degradedLayers?: string[];
   identityIssue?: 'invalid' | 'unavailable';
+  identityCode?: string;
   routeReason?: 'requested' | 'auto' | 'fallback';
   error?: string;
   errorCode?: string;
@@ -420,6 +426,7 @@ async function streamFromBackend(
                   ? event.degradedLayers.filter(Boolean)
                   : undefined,
                 identityIssue: event.identityIssue,
+                identityCode: event.identityCode,
                 routeReason: event.routeReason,
               };
               // A non-streaming reply reports its tools instead of a `play`
@@ -850,10 +857,26 @@ export function ChatPanel({
           responseTime: result.responseTime,
           degradedLayers: result.degradedLayers?.length ? result.degradedLayers : undefined,
           identityIssue: identityDegraded ? result.identityIssue : undefined,
+          identityCode: identityDegraded ? result.identityCode : undefined,
           routeReason: result.routeReason,
         };
 
-        if (identityDegraded) refreshIdentityAfterDegradedTurn(user);
+        if (identityDegraded) {
+          refreshIdentityAfterDegradedTurn(user);
+          /*
+           * One line, once, pointing at the endpoint that answers "why?".
+           * Without it the only symptom is an assistant that forgets the
+           * user — which reads like a model problem, not an identity one.
+           */
+          if (!identityDegradedLogged) {
+            identityDegradedLogged = true;
+            console.warn(
+              '[Identity] this answer was served anonymously — the backend could not verify the sign-in' +
+                (result.identityCode ? ` (${result.identityCode})` : '') +
+                '. Check GET /api/soham/whoami for the reason.',
+            );
+          }
+        }
 
         // Image generation result
         if (result.imageUrl) {
