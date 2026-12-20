@@ -188,6 +188,55 @@ NEXT_PUBLIC_FIREBASE_APP_ID=1:123456789012:web:abcdef123456
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 ```
 
+## The server has to know which project it is verifying
+
+Firebase is configured **twice** — once in the browser, once on the backend — and
+the two halves have to name the same project. They are different variables in
+different dashboards, so they drift silently:
+
+| Where | Variable | What it does |
+|---|---|---|
+| Vercel (UI) | `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | which project the browser signs in to; it goes into the token's `aud` |
+| Render (server) | `FIREBASE_PROJECT_ID` | which project the server accepts tokens *from* |
+| Render (server) | `USER_AUTH_PROVIDER=firebase` | tells the verifier to use Firebase rather than Supabase |
+
+If the server has no `FIREBASE_PROJECT_ID`, `verifyUserToken` falls back to
+`supabase` — and then every Firebase ID token is handed to
+`/auth/v1/user`, which answers 401 forever. Chat still works (it degrades to
+anonymous, by design), which is why this cost five days of memory in December
+2026 before anyone noticed.
+
+### Proving it in one request
+
+```bash
+# Send the same header the chat sends; the token is your own Firebase ID token.
+curl -s https://soham-backend-dwpp.onrender.com/api/whoami \
+  -H "Authorization: Bearer $SOHAM_API_KEY" \
+  -H "X-User-Token: $FIREBASE_ID_TOKEN" | jq
+```
+
+A healthy answer:
+
+```json
+{"verified": true, "uid": "…", "provider": "firebase", "project": "soham-…", "config": {"ready": true, "mismatch": false}}
+```
+
+A broken one names the fix, and the same code is logged, returned in the 401
+body and stored on each reply as `identityCode`:
+
+| `code` | Meaning | Fix |
+|---|---|---|
+| `PROVIDER_MISCONFIGURED` | the server's own settings cannot check anything | set `USER_AUTH_PROVIDER` / `FIREBASE_PROJECT_ID` |
+| `PROJECT_MISMATCH` | the token is for another project | make both project ids equal |
+| `UNKNOWN_KEY` | the token's signing key is not published by this project | same as above |
+| `TOKEN_EXPIRED` | the ID token is older than an hour | the client refreshes automatically; a persistent one means the device clock is off |
+| `BAD_SIGNATURE` | the token was altered or signed elsewhere | treat as an attack |
+| `KEY_SET_UNAVAILABLE` | Google's keys could not be fetched | transient; cached keys are used for up to 24 h |
+
+`GET /api/health` (with the service key) carries the same thing as an `identity`
+block, and an unauthenticated `/api/health` reports `identity: {provider, ready}`
+so a signed-out page can tell whether accounts can work at all.
+
 ## Pages
 
 ### 1. Password Reset Page

@@ -82,6 +82,15 @@ export type Message = {
    */
   identityIssue?: 'invalid' | 'unavailable';
   /**
+   * The precise cause behind `identityIssue` (`PROJECT_MISMATCH`,
+   * `TOKEN_EXPIRED`, `BAD_SIGNATURE`, `KEY_SET_UNAVAILABLE`, …).
+   *
+   * Kept because "your sign-in couldn't be verified" is not something an
+   * operator can act on, and a transcript that only says that is what made a
+   * five-day outage look like a model forgetting a name.
+   */
+  identityCode?: string;
+  /**
    * Why this model answered (`done.routeReason`): the one that was requested,
    * the router's choice, or a fallback after an earlier model errored.
    */

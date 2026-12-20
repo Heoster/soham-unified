@@ -251,6 +251,57 @@ describe('logServerHealth', () => {
     expect(sink.warn).not.toHaveBeenCalled();
   });
 
+  it('says out loud when the backend cannot verify sign-ins', () => {
+    /*
+     * The December 2026 failure mode: every provider healthy, chat working,
+     * and every signed-in answer quietly anonymous. It has to be louder than a
+     * collapsed group.
+     */
+    const sink = logger();
+    const report = {
+      ...BACKEND_REPORT,
+      status: 'degraded',
+      identity: {
+        provider: 'supabase',
+        ready: true,
+        mismatch: true,
+        project: 'soham-prod',
+        problem: 'This server verifies tokens with Supabase, but it is configured for the Firebase project',
+        hint: 'Set USER_AUTH_PROVIDER=firebase',
+      },
+    };
+
+    logServerHealth(summarizeHealthPayload(report, 200, 20), sink);
+
+    const warning = String(sink.warn.mock.calls.at(-1)?.[0]);
+    expect(warning).toContain('cannot verify sign-ins');
+    expect(warning).toContain('served anonymously');
+    // The project id and hint stay on the server; the console is screenshotted.
+    expect(warning).not.toContain('soham-prod');
+    expect(warning).not.toContain('USER_AUTH_PROVIDER');
+  });
+
+  it('keeps identity in the one-line summary', () => {
+    const healthy = summarizeHealthPayload(
+      { ...BACKEND_REPORT, identity: { provider: 'firebase', ready: true, mismatch: false } },
+      200,
+      12,
+    );
+    expect(describeHealth(healthy)).toContain('identity via firebase');
+
+    const broken = summarizeHealthPayload(
+      { ...BACKEND_REPORT, identity: { provider: 'supabase', ready: true, mismatch: true } },
+      200,
+      12,
+    );
+    expect(describeHealth(broken)).toContain('identity BROKEN');
+  });
+
+  it('ignores an identity block it cannot read', () => {
+    const summary = summarizeHealthPayload({ ...BACKEND_REPORT, identity: { provider: 'firebase' } }, 200, 5);
+    expect(summary.identity).toBeUndefined();
+  });
+
   it('warns loudly when the backend is down', () => {
     const sink = logger();
 

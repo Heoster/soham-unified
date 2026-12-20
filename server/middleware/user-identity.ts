@@ -13,6 +13,13 @@ declare global {
        * `verifiedUserId`, and it only ever appears on stateless routes.
        */
       identityDegraded?: 'unavailable' | 'invalid';
+      /**
+       * The precise reason (`PROJECT_MISMATCH`, `TOKEN_EXPIRED`, …).
+       *
+       * `identityDegraded` says whether to keep serving the request; this says
+       * what to fix. It travels to the client and into the transcript.
+       */
+      identityCode?: string;
     }
   }
 }
@@ -27,10 +34,25 @@ declare global {
  * `userIdentityMiddleware` for why that distinction matters in production.
  */
 export class IdentityUnavailableError extends Error {
-  constructor(message: string) {
+  /** Present when the outage was really a configuration problem. */
+  code?: IdentityErrorCode;
+  constructor(message: string, code?: IdentityErrorCode) {
     super(message);
     this.name = 'IdentityUnavailableError';
+    this.code = code;
   }
+}
+
+/**
+ * The code behind any identity failure, for logs, responses and `/api/whoami`.
+ *
+ * `KEY_SET_UNAVAILABLE` is the default for an outage: Google's keys could not be
+ * read, which says nothing about the token.
+ */
+export function identityErrorCode(error: unknown): IdentityErrorCode | 'KEY_SET_UNAVAILABLE' {
+  if (error instanceof IdentityTokenError) return error.code;
+  if (error instanceof IdentityUnavailableError) return error.code ?? 'KEY_SET_UNAVAILABLE';
+  return 'MALFORMED_TOKEN';
 }
 
 /** How long fetched signing keys are reused without asking the provider again. */
@@ -123,6 +145,163 @@ async function loadFirebaseKeys(project: string): Promise<any[]> {
 }
 
 /**
+ * Why a token was refused.
+ *
+ * A single `Invalid identity` sentence is what made the December 2026 outage
+ * invisible: 100 % of signed-in turns were degraded for five days and nothing
+ * anywhere said that the server was checking Firebase tokens against Supabase.
+ * The code is returned to the client (`error.code`), logged with the warning,
+ * and shown by `GET /api/whoami`, so the answer to "why is my chat anonymous?"
+ * is one request away.
+ */
+export type IdentityErrorCode =
+  /** The signature does not match any published key. */
+  | 'BAD_SIGNATURE'
+  /** `kid` is not in the key set — usually a token from another project. */
+  | 'UNKNOWN_KEY'
+  | 'TOKEN_EXPIRED'
+  | 'TOKEN_NOT_YET_VALID'
+  /** `aud` names a different Firebase project than this server verifies. */
+  | 'PROJECT_MISMATCH'
+  | 'ISSUER_MISMATCH'
+  /** Not a well-formed JWT, or its header is not RS256. */
+  | 'MALFORMED_TOKEN'
+  /** Provider says the token is not a user session (a service role, a robot). */
+  | 'NOT_A_USER_TOKEN'
+  /** The server's own identity configuration cannot verify anything. */
+  | 'PROVIDER_MISCONFIGURED';
+
+export class IdentityTokenError extends Error {
+  readonly code: IdentityErrorCode;
+  constructor(code: IdentityErrorCode, message: string) {
+    super(message);
+    this.name = 'IdentityTokenError';
+    this.code = code;
+  }
+}
+
+/** Which authority this server verifies against. */
+export type IdentityProvider = 'firebase' | 'supabase';
+
+/**
+ * One description of the identity configuration, shared by the verifier, the
+ * health report, `/api/whoami` and the boot log.
+ *
+ * `mismatch` is the important field. The browser always signs in with Firebase,
+ * so a server that verifies with Supabase refuses every token it is ever given —
+ * permanently, silently, 100 % of the time. That is not a bad session and it is
+ * not an outage; it is two halves of one product pointing at different
+ * authorities, and it needs to say so out loud.
+ */
+export interface IdentityConfigDescription {
+  provider: IdentityProvider;
+  /** Public project id the server verifies against. Never a secret. */
+  project?: string;
+  /** Could a browser's token be verified with this configuration at all? */
+  ready: boolean;
+  /** True when the environment is self-contradictory (see above). */
+  mismatch: boolean;
+  /** A sentence naming the exact problem, when there is one. */
+  problem?: string;
+  /** What the operator should set. */
+  hint?: string;
+}
+
+export function resolveIdentityProvider(): IdentityProvider {
+  const explicit = (process.env.USER_AUTH_PROVIDER || '').trim().toLowerCase();
+  if (explicit === 'firebase' || explicit === 'supabase') return explicit;
+  return process.env.FIREBASE_PROJECT_ID ? 'firebase' : 'supabase';
+}
+
+export function describeIdentityConfig(): IdentityConfigDescription {
+  const provider = resolveIdentityProvider();
+  const project = (process.env.FIREBASE_PROJECT_ID || '').trim() || undefined;
+  const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
+  const supabaseKey = (process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const explicit = (process.env.USER_AUTH_PROVIDER || '').trim().toLowerCase();
+
+  if (explicit && explicit !== 'firebase' && explicit !== 'supabase') {
+    return {
+      provider,
+      project,
+      ready: false,
+      mismatch: false,
+      problem: `USER_AUTH_PROVIDER="${explicit}" is not a supported provider (firebase | supabase).`,
+      hint: 'Set USER_AUTH_PROVIDER=firebase and FIREBASE_PROJECT_ID=<the project the UI signs in to>.',
+    };
+  }
+
+  if (provider === 'firebase') {
+    if (!project) {
+      return {
+        provider,
+        ready: false,
+        mismatch: false,
+        problem: 'Firebase verification is selected but FIREBASE_PROJECT_ID is not set.',
+        hint: 'Set FIREBASE_PROJECT_ID to the same project as NEXT_PUBLIC_FIREBASE_PROJECT_ID in the UI.',
+      };
+    }
+    return { provider, project, ready: true, mismatch: false };
+  }
+
+  // provider === 'supabase'
+  const ready = Boolean(supabaseUrl && supabaseKey);
+  /*
+   * The case that cost five days of memory: Firebase keys are present (so the
+   * browser has accounts) but the verifier is Supabase.
+   */
+  if (project) {
+    return {
+      provider,
+      project,
+      ready,
+      mismatch: true,
+      problem:
+        'This server verifies tokens with Supabase, but it is configured for the Firebase project "' +
+        project +
+        '". Every Firebase ID token sent by the browser will be rejected.',
+      hint:
+        'Set USER_AUTH_PROVIDER=firebase (FIREBASE_PROJECT_ID is already set), or unset FIREBASE_PROJECT_ID if Supabase really is the authority.',
+    };
+  }
+  if (!ready) {
+    return {
+      provider,
+      ready: false,
+      mismatch: false,
+      problem: 'No identity provider is configured: FIREBASE_PROJECT_ID is unset and Supabase has no URL/key.',
+      hint: 'Set FIREBASE_PROJECT_ID=<project> and USER_AUTH_PROVIDER=firebase.',
+    };
+  }
+  return { provider, ready, mismatch: false };
+}
+
+let identityConfigLogged = false;
+
+/**
+ * Say once, at boot, what this server will verify and whether that is coherent.
+ *
+ * Chat survives a misconfiguration (it degrades to anonymous), which is exactly
+ * why the misconfiguration has to be loud: nothing else in the product fails
+ * when this is wrong.
+ */
+export function logIdentityConfig(): void {
+  if (identityConfigLogged) return;
+  identityConfigLogged = true;
+  const description = describeIdentityConfig();
+  if (description.mismatch || !description.ready) {
+    logger.error('Identity is misconfigured — signed-in users will be served anonymously', {
+      ...description,
+    });
+    return;
+  }
+  logger.info('Identity verification ready', {
+    provider: description.provider,
+    project: description.project ?? null,
+  });
+}
+
+/**
  * Verify identity against a configured authority, never a caller-supplied userId.
  *
  * Throws `IdentityUnavailableError` when the authority could not be reached,
@@ -130,29 +309,88 @@ async function loadFirebaseKeys(project: string): Promise<any[]> {
  * treat both as "not verified"; only the status code differs.
  */
 export async function verifyUserToken(token: string): Promise<string> {
-  const provider = process.env.USER_AUTH_PROVIDER || (process.env.FIREBASE_PROJECT_ID ? 'firebase' : 'supabase');
+  const { provider, ready, problem } = describeIdentityConfig();
+  if (!ready) {
+    // A configuration problem is not a bad token, but it is not a *transient*
+    // outage either: retrying will not help until an operator changes a
+    // variable. `IdentityUnavailableError` is still the honest class — nothing
+    // about the token was checked — and the code names what to fix.
+    const error = new IdentityUnavailableError(problem ?? 'Identity provider not configured');
+    error.code = 'PROVIDER_MISCONFIGURED';
+    throw error;
+  }
+
   if (provider === 'firebase') {
-    const project = process.env.FIREBASE_PROJECT_ID;
-    if (!project) throw new IdentityUnavailableError('Identity provider not configured');
+    const project = process.env.FIREBASE_PROJECT_ID as string;
     const parts = token.split('.');
-    if (parts.length !== 3) throw new Error('Invalid token');
-    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString());
-    if (header.alg !== 'RS256' || typeof header.kid !== 'string') throw new Error('Invalid algorithm');
+    if (parts.length !== 3) throw new IdentityTokenError('MALFORMED_TOKEN', 'Invalid token');
+    let header: { alg?: unknown; kid?: unknown };
+    try {
+      header = JSON.parse(Buffer.from(parts[0], 'base64url').toString());
+    } catch {
+      throw new IdentityTokenError('MALFORMED_TOKEN', 'Token header is not JSON');
+    }
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string') {
+      throw new IdentityTokenError('MALFORMED_TOKEN', 'Invalid algorithm');
+    }
     if (!firebaseKeys || firebaseKeys.project !== project || firebaseKeys.expires < Date.now()) {
       const keys = await loadFirebaseKeys(project);
       firebaseKeys = { project, keys, fetchedAt: Date.now(), expires: Date.now() + JWK_TTL_MS };
     }
     const jwk = firebaseKeys.keys.find(key => key.kid === header.kid && key.kty === 'RSA');
-    if (!jwk || !verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(parts[2], 'base64url'))) throw new Error('Invalid signature');
-    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+    if (!jwk) {
+      /*
+       * The most common real cause: the token was minted by a *different*
+       * Firebase project, so its signing key is not in this project's key set.
+       * Saying "unknown key" instead of "invalid signature" is the difference
+       * between a five-minute fix and a five-day outage.
+       */
+      throw new IdentityTokenError('UNKNOWN_KEY', 'No published key matches this token');
+    }
+    const signatureOk = verify(
+      'RSA-SHA256',
+      Buffer.from(`${parts[0]}.${parts[1]}`),
+      createPublicKey({ key: jwk, format: 'jwk' }),
+      Buffer.from(parts[2], 'base64url'),
+    );
+    if (!signatureOk) throw new IdentityTokenError('BAD_SIGNATURE', 'Invalid signature');
+
+    let claims: Record<string, unknown>;
+    try {
+      claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+    } catch {
+      throw new IdentityTokenError('MALFORMED_TOKEN', 'Token payload is not JSON');
+    }
     const now = Date.now() / 1000;
-    if (claims.iss !== `https://securetoken.google.com/${project}` || claims.aud !== project ||
-      typeof claims.exp !== 'number' || claims.exp <= now || typeof claims.iat !== 'number' || claims.iat > now + 60 ||
-      typeof claims.auth_time !== 'number' || claims.auth_time > now + 60 ||
-      typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128) throw new Error('Invalid claims');
+    /*
+     * Project first: it is the mismatch that produces every other symptom, and
+     * it is the one an operator can act on in ten seconds.
+     */
+    if (claims.aud !== project) {
+      throw new IdentityTokenError(
+        'PROJECT_MISMATCH',
+        `Token audience ${String(claims.aud)} is not this server's project (${project})`,
+      );
+    }
+    if (claims.iss !== `https://securetoken.google.com/${project}`) {
+      throw new IdentityTokenError('ISSUER_MISMATCH', 'Token issuer is not this project');
+    }
+    if (typeof claims.exp !== 'number' || claims.exp <= now) {
+      throw new IdentityTokenError('TOKEN_EXPIRED', 'Token has expired');
+    }
+    if ((typeof claims.iat === 'number' && claims.iat > now + 60)
+      || (typeof claims.auth_time === 'number' && claims.auth_time > now + 60)) {
+      throw new IdentityTokenError('TOKEN_NOT_YET_VALID', 'Token was issued in the future — check the server clock');
+    }
+    if (typeof claims.iat !== 'number' || typeof claims.auth_time !== 'number') {
+      throw new IdentityTokenError('MALFORMED_TOKEN', 'Token is missing iat/auth_time');
+    }
+    if (typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128) {
+      throw new IdentityTokenError('MALFORMED_TOKEN', 'Token subject is missing or too long');
+    }
     return claims.sub;
   }
-  if (provider !== 'supabase') throw new IdentityUnavailableError('Unsupported identity provider');
+
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new IdentityUnavailableError('Identity provider not configured');
@@ -168,9 +406,25 @@ export async function verifyUserToken(token: string): Promise<string> {
   }
   // A 5xx from the provider says nothing about the token; a 401/403 does.
   if (res.status >= 500) throw new IdentityUnavailableError(`Identity provider returned ${res.status}`);
-  if (!res.ok) throw new Error('Invalid identity');
+  if (!res.ok) {
+    /*
+     * This is where a Firebase token lands when the server is pointed at
+     * Supabase. Say so, because the generic "invalid identity" hid exactly this
+     * for days.
+     */
+    const description = describeIdentityConfig();
+    if (description.project) {
+      throw new IdentityTokenError(
+        'PROJECT_MISMATCH',
+        'Supabase rejected a token for the configured Firebase project — this server verifies with Supabase',
+      );
+    }
+    throw new IdentityTokenError('NOT_A_USER_TOKEN', 'Invalid identity');
+  }
   const user: any = await res.json();
-  if (typeof user.id !== 'string' || !user.id || user.role === 'service_role') throw new Error('Invalid user');
+  if (typeof user.id !== 'string' || !user.id || user.role === 'service_role') {
+    throw new IdentityTokenError('NOT_A_USER_TOKEN', 'Invalid user');
+  }
   return user.id;
 }
 
@@ -198,6 +452,7 @@ export function userIdentityMiddleware(verifier = verifyUserToken) {
       next();
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'unknown error';
+      const code = identityErrorCode(error);
       const outage = error instanceof IdentityUnavailableError;
 
       /*
@@ -222,8 +477,12 @@ export function userIdentityMiddleware(verifier = verifyUserToken) {
        */
       if (!privateRoute && claimed.length === 0) {
         req.identityDegraded = outage ? 'unavailable' : 'invalid';
+        req.identityCode = code;
         logger.warn('Identity not verified — serving the request anonymously', {
-          path: req.originalUrl, requestId: req.requestId, reason,
+          path: req.originalUrl, requestId: req.requestId, code, reason,
+          ...(code === 'PROJECT_MISMATCH' || code === 'PROVIDER_MISCONFIGURED'
+            ? { identity: describeIdentityConfig() }
+            : {}),
         });
         next();
         return;
@@ -254,8 +513,12 @@ export function userIdentityMiddleware(verifier = verifyUserToken) {
       }
       // Logged without the token: the reason is enough to tell a bad signature
       // from an expired or mismatched claim, and a token in a log is a leak.
-      logger.warn('User identity rejected', { path: req.originalUrl, requestId: req.requestId, reason });
-      res.status(401).json({ error: 'INVALID_USER_TOKEN', message: 'User identity could not be verified. No private data was accessed.' });
+      logger.warn('User identity rejected', { path: req.originalUrl, requestId: req.requestId, code, reason });
+      res.status(401).json({
+        error: 'INVALID_USER_TOKEN',
+        code,
+        message: 'User identity could not be verified. No private data was accessed.',
+      });
     }
   };
 }

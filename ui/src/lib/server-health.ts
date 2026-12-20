@@ -46,6 +46,14 @@ export interface ServerHealthSummary {
   memoryMB?: number;
   models?: {total: number; available: number};
   providers?: {total: number; ok: number; degraded: number; down: number};
+  /**
+   * Whether the backend can check a user token at all.
+   *
+   * This is the one dependency whose failure is invisible: chat keeps working
+   * and quietly forgets who you are. Printing it on every page load is how a
+   * five-day outage becomes a five-minute fix.
+   */
+  identity?: {provider: string; ready: boolean; mismatch: boolean; problem?: string};
   services: HealthService[];
   checkedAt: string;
   /** Why the probe failed, when it did. Never contains a key or a URL with one. */
@@ -101,6 +109,26 @@ export function collectServices(payload: Record<string, unknown>): HealthService
 }
 
 /**
+ * The backend's `identity` block, reduced to what a browser is allowed to say.
+ *
+ * No project id and no hint text: this is console output that ends up in
+ * screenshots. `ready` and `mismatch` are the two facts a person can act on.
+ */
+function identitySummary(body: Record<string, unknown>): ServerHealthSummary['identity'] {
+  const identity = record(body.identity);
+  if (!identity) return undefined;
+  const provider = text(identity.provider);
+  const ready = typeof identity.ready === 'boolean' ? identity.ready : undefined;
+  if (!provider || ready === undefined) return undefined;
+  return {
+    provider,
+    ready,
+    mismatch: identity.mismatch === true,
+    problem: text(identity.problem),
+  };
+}
+
+/**
  * Turn the backend's payload (or a failure) into the summary we print.
  *
  * Pure on purpose: the shape of the backend report is the part that changes,
@@ -138,6 +166,7 @@ export function summarizeHealthPayload(
   const system = record(body.system);
   const summary = record(body.summary);
   const models = record(body.models);
+  const identity = identitySummary(body);
 
   return {
     reachable: true,
@@ -165,6 +194,7 @@ export function summarizeHealthPayload(
         }
       : {}),
     services: collectServices(body),
+    ...(identity ? {identity} : {}),
     checkedAt,
   };
 }
@@ -185,6 +215,13 @@ export function describeHealth(summary: ServerHealthSummary): string {
   if (summary.providers) {
     parts.push(
       `${summary.providers.ok} ok · ${summary.providers.degraded} degraded · ${summary.providers.down} down`,
+    );
+  }
+  if (summary.identity) {
+    parts.push(
+      summary.identity.ready && !summary.identity.mismatch
+        ? `identity via ${summary.identity.provider}`
+        : `identity BROKEN (${summary.identity.provider})`,
     );
   }
   parts.push(`${summary.latencyMs} ms`);
@@ -304,6 +341,20 @@ export function logServerHealth(
     logger.warn(
       `[SOHAM] backend is ${summary.level}; chat and private features may not work. ` +
         'Full report: GET /api/health on the backend (needs the API key).',
+    );
+  }
+
+  /*
+   * Identity gets its own line even when the backend calls itself healthy.
+   *
+   * Every other failure shows up as something not working. This one shows up as
+   * the product forgetting the user, which reads like a model problem — and
+   * that is exactly how it was read for five days.
+   */
+  if (summary.identity && (!summary.identity.ready || summary.identity.mismatch)) {
+    logger.warn(
+      '[SOHAM] the backend cannot verify sign-ins: signed-in requests will be served anonymously ' +
+        `(provider: ${summary.identity.provider}). ${summary.identity.problem ?? ''}`.trim(),
     );
   }
 }

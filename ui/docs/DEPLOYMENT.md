@@ -53,6 +53,27 @@ HUGGINGFACE_API_KEY=your_huggingface_token
 OPENROUTER_API_KEY=your_openrouter_key
 ```
 
+#### Identity (the backend half)
+
+The browser signs in with Firebase, so the backend has to verify Firebase tokens.
+These live in the **backend's** dashboard (Render), not here:
+
+```
+USER_AUTH_PROVIDER=firebase
+FIREBASE_PROJECT_ID=<same value as NEXT_PUBLIC_FIREBASE_PROJECT_ID above>
+```
+
+They are easy to get wrong because they are two variables in two dashboards.
+When they disagree the server cannot check any token, serves every signed-in
+request anonymously, and nothing else in the product fails — see
+[`FIREBASE_AUTH_SETUP.md`](./FIREBASE_AUTH_SETUP.md) and
+[`AUTH_UNAVAILABLE.md`](./AUTH_UNAVAILABLE.md). Verify with:
+
+```bash
+curl -s https://<backend>/api/whoami -H "Authorization: Bearer $SOHAM_API_KEY" \
+  -H "X-User-Token: $FIREBASE_ID_TOKEN" | jq .verified,.provider,.code
+```
+
 ### Step 4: Deploy
 
 1. Click "Deploy site"

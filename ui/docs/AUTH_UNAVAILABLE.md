@@ -41,6 +41,11 @@ happened; the server logs one line naming the reason:
 Identity not verified — serving the request anonymously { path: '/api/chat/stream', reason: … }
 ```
 
+The fastest way to see it: send the browser's own token to **`GET /api/whoami`**
+(it returns only that caller's uid, the public project id, and the reason). The
+same `code` is written to each reply as `identityCode` and to `GET /api/health`
+as an `identity` block.
+
 What to check, in order:
 
 1. **`USER_AUTH_PROVIDER` / `FIREBASE_PROJECT_ID`.** The verifier is chosen as

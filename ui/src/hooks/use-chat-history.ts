@@ -91,6 +91,7 @@ function toDBMessage(msg: Message, chatId: string, userId: string): DBMessage {
     responseTime: msg.responseTime,
     degradedLayers: msg.degradedLayers,
     identityIssue: msg.identityIssue,
+    identityCode: msg.identityCode,
     routeReason: msg.routeReason,
     errorCode: msg.errorCode,
     failed: msg.failed,
@@ -127,6 +128,7 @@ function fromDBMessage(db: DBMessage): Message {
       db.identityIssue === 'invalid' || db.identityIssue === 'unavailable'
         ? db.identityIssue
         : undefined,
+    identityCode: typeof db.identityCode === 'string' ? db.identityCode : undefined,
     routeReason:
       db.routeReason === 'requested' || db.routeReason === 'auto' || db.routeReason === 'fallback'
         ? db.routeReason
@@ -398,6 +400,7 @@ export function useChatHistory() {
           | 'responseTime'
           | 'degradedLayers'
           | 'identityIssue'
+          | 'identityCode'
           | 'routeReason'
           | 'errorCode'
           | 'failed'
