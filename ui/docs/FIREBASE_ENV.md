@@ -10,33 +10,46 @@ disagree, the browser signs in happily, the backend refuses every token, chat
 keeps working as an anonymous visitor, and nothing looks broken — which is why
 `/api/whoami`, the boot log and the health probe all name the project.
 
+> **This file carries placeholders, never values.** This repository is public:
+> whatever is typed here is indexed within minutes and stays in the git history.
+> Real values live in the Vercel and Render dashboards only. `npm test` enforces
+> it (`src/lib/no-secrets-in-docs.test.ts`).
+
 ---
 
 ## 1. Browser half — Vercel → Settings → Environment Variables
 
-Copy as-is (replace nothing; these are this project's values):
+Take the values from **Firebase console → Project settings → Your apps → SDK
+setup and configuration**, and paste them into the dashboard (not into this
+file):
 
 ```
-NEXT_PUBLIC_FIREBASE_API_KEY=AIzaSyD1SBGxcHy_UM7NktX1eUTkBExVhZLlCJM
-NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=codeex-ai-v3.firebaseapp.com
-NEXT_PUBLIC_FIREBASE_PROJECT_ID=codeex-ai-v3
-NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=codeex-ai-v3.firebasestorage.app
-NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=180880740597
-NEXT_PUBLIC_FIREBASE_APP_ID=1:180880740597:web:173b246eb8b8e773b7f5bc
-NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=G-SW0F3R68ZH
+NEXT_PUBLIC_FIREBASE_API_KEY=<apiKey>
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=<project>.firebaseapp.com
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=<project>
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=<project>.firebasestorage.app
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=<sender id>
+NEXT_PUBLIC_FIREBASE_APP_ID=<app id>
+NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=G-XXXXXXXXXX
 ```
 
-Optional, only for web push (Settings → Alerts):
+Optional, only for web push (Settings → Alerts), from
+**Project settings → Cloud Messaging → Web Push certificates**:
 
 ```
-NEXT_PUBLIC_FIREBASE_VAPID_KEY=<Web Push certificate public key>
+NEXT_PUBLIC_FIREBASE_VAPID_KEY=<public key>
 ```
 
-About `apiKey`: it is **not** a secret. Every visitor downloads it inside the
-JavaScript bundle — that is what it is for. What actually protects the project
-is Firebase **Authorized domains** (Authentication → Settings → Authorized
-domains: add `soham-ai.vercel.app` and `localhost`) plus, if you want more, API
-key restrictions and App Check in Google Cloud.
+About the `apiKey`: it is not a credential. It ships inside the JavaScript
+bundle of every page, by design — a visitor can read it with View Source. That
+also means it cannot be "leaked" in the usual sense, but it still does not
+belong in a repository, and it is not what protects the project:
+
+- Firebase **Authorized domains** (Authentication → Settings) — add the
+  deployment domain and `localhost`;
+- Google Cloud → **API key restrictions** — limit the key to the Identity
+  Toolkit APIs and to your HTTP referrers;
+- **App Check**, if you want attestation on top.
 
 ## 2. Backend half — Render → Environment
 
@@ -44,7 +57,7 @@ The complete list:
 
 ```
 USER_AUTH_PROVIDER=firebase
-FIREBASE_PROJECT_ID=codeex-ai-v3
+FIREBASE_PROJECT_ID=<same value as NEXT_PUBLIC_FIREBASE_PROJECT_ID>
 ```
 
 That is not a simplification. The backend verifies ID tokens itself:
@@ -69,26 +82,8 @@ neither is used to verify a token:
 | `measurementId` | browser | Google Analytics |
 | service-account JSON (`client_email` / `private_key`) | nowhere, for this app | only needed for Admin-SDK work such as Firestore or token revocation, neither of which the backend does |
 
-### If you still want the whole set on the backend
-
-Harmless, and useful if you would rather keep both halves in one dashboard — but
-the backend does not read any of these, and none of them can verify a token:
-
-```
-USER_AUTH_PROVIDER=firebase
-FIREBASE_PROJECT_ID=codeex-ai-v3
-
-# Browser-only values, kept here for convenience. Inert on the server.
-FIREBASE_API_KEY=AIzaSyD1SBGxcHy_UM7NktX1eUTkBExVhZLlCJM
-FIREBASE_AUTH_DOMAIN=codeex-ai-v3.firebaseapp.com
-FIREBASE_STORAGE_BUCKET=codeex-ai-v3.firebasestorage.app
-FIREBASE_MESSAGING_SENDER_ID=180880740597
-FIREBASE_APP_ID=1:180880740597:web:173b246eb8b8e773b7f5bc
-FIREBASE_MEASUREMENT_ID=G-SW0F3R68ZH
-```
-
 If a future feature ever needs the Admin SDK, its credential is a **real
-secret** (unlike the apiKey): add it in the Render dashboard as a single-line
+secret**: add it in the Render dashboard as a single-line
 `FIREBASE_SERVICE_ACCOUNT_JSON`, never in the repo and never in a chat message.
 
 ## 3. Verify it took effect
@@ -96,7 +91,7 @@ secret** (unlike the apiKey): add it in the Render dashboard as a single-line
 1. **Render log at boot** — env changes need a restart/redeploy:
 
    ```json
-   {"level":"info","message":"Identity verification ready","provider":"firebase","project":"codeex-ai-v3"}
+   {"level":"info","message":"Identity verification ready","provider":"firebase","project":"<project>"}
    ```
 
    A misconfiguration logs `Identity is misconfigured — signed-in users will be
@@ -112,7 +107,7 @@ secret** (unlike the apiKey): add it in the Render dashboard as a single-line
      -H "X-User-Token: $FIREBASE_ID_TOKEN" | jq .
    ```
 
-   Expect `{"verified": true, "provider": "firebase", "project": "codeex-ai-v3"}`.
+   Expect `{"verified": true, "provider": "firebase", "project": "<project>"}`.
    `code` names the failure when it is not: `PROJECT_MISMATCH`,
    `ISSUER_MISMATCH`, `UNKNOWN_KEY`, `BAD_SIGNATURE`, `TOKEN_EXPIRED`,
    `KEY_SET_UNAVAILABLE`, `PROVIDER_MISCONFIGURED`.
@@ -134,3 +129,15 @@ secret** (unlike the apiKey): add it in the Render dashboard as a single-line
 - **Sign-in popup closed / `auth/unauthorized-domain`** — the deployment's
   domain is missing from Firebase → Authentication → Settings → Authorized
   domains. Fix in the console, not in an env var.
+
+## 5. If a value ever does reach the repository
+
+Removing it from the last commit is not enough — it stays in the history and in
+any pull-request diff that showed it. Treat the value as public and act on it:
+
+1. Restrict or delete it at the source (for a Firebase browser key: Google
+   Cloud → APIs & Services → Credentials → your key → HTTP referrers, API
+   restrictions; deleting it and issuing a replacement invalidates the old one
+   immediately);
+2. Put the replacement in the dashboard, redeploy, confirm sign-in;
+3. Only then clean the file. Cleaning first just hides the evidence.
