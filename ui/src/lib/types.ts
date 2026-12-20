@@ -75,6 +75,20 @@ export type Message = {
    */
   degradedLayers?: string[];
   /**
+   * Why the sign-in could not be checked (`done.identityIssue`): 'unavailable'
+   * is a provider problem to retry, 'invalid' is a token to replace. Stored
+   * because `degradedLayers: ['identity']` alone cannot tell the two apart, and
+   * a transcript without it cannot be diagnosed after the fact.
+   */
+  identityIssue?: 'invalid' | 'unavailable';
+  /**
+   * Why this model answered (`done.routeReason`): the one that was requested,
+   * the router's choice, or a fallback after an earlier model errored.
+   */
+  routeReason?: 'requested' | 'auto' | 'fallback';
+  /** Machine code behind a failed reply (e.g. `STREAM_FAILED`, `HTTP_500`). */
+  errorCode?: string;
+  /**
    * This reply failed. Rendered as an inline error bubble with a Retry that
    * re-sends the user turn, rather than a toast that vanishes before it can be
    * read. Kept on the message so the affordance survives the stream ending.

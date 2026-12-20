@@ -172,6 +172,21 @@ export function sohamTimeContext(date: Date = new Date()): string {
 }
 
 /**
+ * How far apart the two clocks may be before it is worth saying out loud.
+ *
+ * A minute is the interesting threshold: the identity verifier allows 60 s of
+ * `iat` drift (`server/middleware/user-identity.ts`), and a device whose clock
+ * is off by more than that makes its own timestamps — and any token check that
+ * depends on them — unreliable. Transcripts showed a stable ~59 s gap across
+ * five days, which is a device clock that never synced, not a server that
+ * drifted.
+ */
+export const CLOCK_SKEW_WARN_MS = 30_000;
+
+/** Warn once per session — a clock problem repeats on every turn. */
+let warnedAboutSkew = false;
+
+/**
  * Time on the SOHAM server if it can be reached, otherwise IST from the
  * caller's own clock. Never throws: a network failure must not break a widget.
  */
@@ -195,9 +210,17 @@ export async function fetchSohamServerTime(timeoutMs = 4000): Promise<{
     if (Number.isNaN(serverNow.getTime())) throw new Error('Invalid server time');
     // Assume the response was generated halfway through the round trip.
     const serverInstant = new Date(serverNow.getTime() + roundTripMs / 2);
+    const offsetMs = serverInstant.getTime() - Date.now();
+    if (Math.abs(offsetMs) >= CLOCK_SKEW_WARN_MS && !warnedAboutSkew) {
+      warnedAboutSkew = true;
+      console.warn(
+        `[Clock] This device is ${Math.round(offsetMs / 1000)}s from the SOHAM server. ` +
+        'Timestamps and sign-in checks that depend on the clock may be unreliable until it syncs.',
+      );
+    }
     return {
       time: getSohamTime(serverInstant),
-      offsetMs: serverInstant.getTime() - Date.now(),
+      offsetMs,
       source: 'server',
       roundTripMs,
     };

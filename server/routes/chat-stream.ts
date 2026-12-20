@@ -373,6 +373,16 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
 
     let modelUsed = 'unknown';
     let autoRouted = false;
+    /*
+     * Why this model answered — `requested` (the one asked for), `auto` (the
+     * router chose) or `fallback` (an earlier model errored). Previously only
+     * `fallbackTriggered` survived, and it was shipped as `autoRouted`, so the
+     * badge appeared exactly when things had gone wrong and stayed silent when
+     * the router switched models. Both facts are kept now, and the field the UI
+     * reads means what its name says.
+     */
+    let routeReason: 'requested' | 'auto' | 'fallback' = isAutoMode ? 'auto' : 'requested';
+    let failedAttempts = 0;
     let fullText = '';
     let rawFullText = '';
     // Free-router models sometimes leak tool-call/reasoning markup as tokens.
@@ -484,13 +494,27 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
     // Capture final metadata from generator return value — skipped when the
     // rescue path ran, which re-selects the model itself via its own callback.
     if (!rescued && streamResult.done && streamResult.value) {
-      const meta = streamResult.value as { modelUsed: string; fallbackTriggered: boolean; toolsUsed?: string[] };
+      const meta = streamResult.value as {
+        modelUsed: string;
+        fallbackTriggered: boolean;
+        routeReason?: 'requested' | 'auto' | 'fallback';
+        failedAttempts?: number;
+        toolsUsed?: string[];
+      };
       modelUsed = meta.modelUsed ?? modelUsed;
-      autoRouted = meta.fallbackTriggered ?? false;
+      routeReason = meta.routeReason ?? (meta.fallbackTriggered ? 'fallback' : routeReason);
+      failedAttempts = meta.failedAttempts ?? 0;
       if (meta.toolsUsed?.length) {
         sseWrite(res, { type: 'tools', toolsUsed: meta.toolsUsed });
       }
     }
+
+    /*
+     * The badge says "auto-routed" only when the router actually chose the
+     * model; a fallback gets its own wording instead of borrowing this one.
+     * Derived once, after the stream, so the rescue path is covered too.
+     */
+    autoRouted = routeReason === 'auto';
 
     /*
      * Deterministic completion for a mixed plan: a drawn chart must bring its
@@ -509,10 +533,13 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
     if (clientGone) { sseEnd(res); return; }
 
     /*
-     * An unverified sign-in means this answer was written without the user's
-     * own memory and history — `verifiedUserId` is empty, so every
-     * owner-scoped read was skipped. Say so instead of letting the reply look
-     * as if SOHAM had forgotten them.
+     * An unverified sign-in means the account's stored memory and history were
+     * not readable — `verifiedUserId` is empty, so every owner-scoped read was
+     * skipped. What this turn *did* use is the device's own memory and, since
+     * the gate was fixed, the conversation the browser sent with it. The event
+     * carries the reason ('invalid' vs 'unavailable') so a transcript can be
+     * diagnosed without the server's logs, and the client can force a token
+     * refresh and answer the next turn properly.
      */
     const degradedLayers = req.identityDegraded
       ? [...agentContext.degradedLayers, 'identity']
@@ -522,10 +549,13 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
       type: 'done',
       modelUsed,
       autoRouted,
+      routeReason,
       agentTools: agentContext.agentTools,        // [] when the planner chose no tools / regex fallback
       agentPlannedBy: agentContext.agentPlannedBy, // 'model' | 'fallback'
       responseTime: `${Date.now() - startTime}ms`,
       ...(degradedLayers.length > 0 && { degradedLayers }),
+      ...(req.identityDegraded && { identityIssue: req.identityDegraded }),
+      ...(failedAttempts > 0 && { failedAttempts }),
     });
     sseEnd(res);
 
@@ -550,7 +580,16 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
       ? String((error as { diagnostic: unknown }).diagnostic)
       : errorMessage;
     logger.error('[Stream] Fatal error', { error: diagnostic, userId });
-    sseWrite(res, { type: 'error', text: getFriendlyErrorMessage(error) });
+    /*
+     * The sentence is for the person; the code is for whoever reads the
+     * transcript later. A bare "SOHAM could not complete that request" in an
+     * export cannot be told apart from a rate limit, an empty completion or a
+     * provider outage — which is exactly how this turn failed in the wild.
+     */
+    const errorCode = error && typeof error === 'object' && 'code' in error
+      ? String((error as { code: unknown }).code)
+      : 'STREAM_FAILED';
+    sseWrite(res, { type: 'error', text: getFriendlyErrorMessage(error), code: errorCode });
     sseEnd(res);
   } finally {
     clearTimeout(sseTimeout);

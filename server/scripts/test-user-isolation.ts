@@ -321,7 +321,11 @@ async function main() {
   assert.doesNotMatch(context.prompt, /A-SECRET/);
   assert.equal(context.publicKnowledgeCount, 0);
   assert.equal(context.realtimeContextCount, 0);
-  // Exercise both real chat handlers: stale browser history is never fed to a model.
+  /*
+   * Exercise both real chat handlers: what a model is given is either the
+   * signed owner's stored history or the caller's own payload — never a row the
+   * server read for somebody else.
+   */
   process.env.SOHAM_AGENT_DISABLED = '1';
   const originalGenerate = generation.generateWithSmartFallback;
   const originalStream = generation.streamWithSmartFallback;
@@ -329,13 +333,30 @@ async function main() {
   const originalExtract = orchestration.extractLongTermMemoriesAsync;
   let generated = 0;
   // Set while a deliberately degraded (unverified) turn is in flight: it has no
-  // identity, so its history must be empty rather than another user's.
+  // identity, so no stored record may be read for it. The browser's own copy is
+  // still allowed — see `shouldUseClientHistory` — because it is the caller's
+  // payload, not a row the server looked up for somebody else.
   let pendingDegraded = false;
   let degradedHistory: unknown = null;
   const checkModelInput = (args: any) => {
     generated++;
-    assert.doesNotMatch(JSON.stringify({ prompt: args.prompt, history: args.history }), /A-SECRET/);
-    if (pendingDegraded) { degradedHistory = args.history; return; }
+    const input = JSON.stringify({ prompt: args.prompt, history: args.history });
+    if (pendingDegraded) {
+      degradedHistory = args.history;
+      /*
+       * A degraded turn (token presented, verification failed) is answered with
+       * the conversation the browser sent, because no stored record is readable
+       * for it. That is the caller's own payload coming back to the caller — no
+       * disclosure. What must never appear is a row the server read for a
+       * different account, which is what B-OWN stands for: those rows belong to
+       * the signed user and are unreachable without a verified token.
+       */
+      assert.doesNotMatch(input, /B-OWN/, "a degraded turn never sees another account's stored history");
+      return;
+    }
+    // Signed and verified: storage is authoritative, and the caller's own
+    // history field must not be able to add to it.
+    assert.doesNotMatch(input, /A-SECRET/, 'a signed turn ignores the browser copy it was handed');
     assert.match(JSON.stringify(args.history), /B-OWN/);
   };
   (generation as any).generateWithSmartFallback = async (args: any) => { checkModelInput(args); return { response: { text: 'Safe reply' }, modelUsed: 'test', fallbackTriggered: false }; };
@@ -360,7 +381,12 @@ async function main() {
     pendingDegraded = false;
     assert.equal(degradedStream.status, 200, 'an unverified sign-in must not take chat down');
     assert.match(await degradedStream.text(), /"degradedLayers":\[[^\]]*"identity"/);
-    assert.deepEqual(degradedHistory ?? [], [], 'a degraded turn must not be given any stored history');
+    assert.deepEqual(
+      (degradedHistory as Array<{ content?: string }> | null)?.map(turn => turn.content) ?? null,
+      ['A-SECRET'],
+      'a degraded turn is given the conversation the browser sent, and nothing else',
+    );
+    assert.doesNotMatch(JSON.stringify(degradedHistory), /B-OWN/, 'no stored row from another account leaks in');
     assert.equal(persistedTurns.filter(turn => turn.userId === undefined).length, 1, 'a degraded turn stores nothing for anyone');
     assert.equal(persistedTurns.filter(turn => turn.userId === 'user-b').length, 2);
     assert.equal(generated, 3);

@@ -26,6 +26,42 @@ A missing key means **this build has no accounts**, which is a state the app
 already supports: anonymous chat, device-scoped memory, and every read-only page.
 No visitor sees a crash page because of an operator's environment variable.
 
+## When the *backend* cannot verify a token
+
+A different failure, same symptoms from the outside: the browser has a signed-in
+user, the request carries `X-User-Token`, and `server/middleware/user-identity.ts`
+still cannot confirm it. Chat keeps working (that is the rule — see
+`DEVICE_MEMORY.md` §5.1), but every answer is written anonymously, so the account's
+stored memory and history are missing.
+
+`degradedLayers: ['identity']` on the reply, plus `identityIssue`, says this
+happened; the server logs one line naming the reason:
+
+```
+Identity not verified — serving the request anonymously { path: '/api/chat/stream', reason: … }
+```
+
+What to check, in order:
+
+1. **`USER_AUTH_PROVIDER` / `FIREBASE_PROJECT_ID`.** The verifier is chosen as
+   `USER_AUTH_PROVIDER || (FIREBASE_PROJECT_ID ? 'firebase' : 'supabase')`, and the
+   browser sends a **Firebase** ID token. A backend with no `FIREBASE_PROJECT_ID`
+   falls through to Supabase and hands that Firebase JWT to `/auth/v1/user`, which
+   answers 401 every time — a permanent, 100 % degradation that looks exactly like
+   the transcripts from December 2026 (`reason: 'Invalid identity'`).
+2. **Project mismatch.** `iss` and `aud` must both name `FIREBASE_PROJECT_ID`
+   (`reason: 'Invalid claims'`).
+3. **Clock.** Claims allow 60 s of `iat`/`auth_time` drift. The client warns in the
+   console when its own clock is more than 30 s from the server's
+   (`lib/soham-time.ts`), and records the offset on each reply as `clockSync`.
+4. **Key set reachability.** `IdentityUnavailableError` means Google's JWK endpoint
+   could not be read; cached keys are reused for up to 24 h, so a brief outage is
+   usually invisible.
+
+A client-side self-heal runs alongside this: after a degraded turn the panel asks
+Firebase for a fresh token once (throttled to five minutes), which fixes the stale
+token case without pretending the outage did not happen.
+
 ## Tests
 
 `src/lib/firebase-auth-availability.test.ts` pins it: importing the module with no

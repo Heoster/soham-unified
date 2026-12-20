@@ -54,10 +54,44 @@ export async function loadCrossDeviceHistory(userId?: string, limit = 8): Promis
     });
     if (!response.ok) return [];
     const rows = (await response.json()) as CrossDeviceMessage[];
-    return rows.filter(row => (row as CrossDeviceMessage & { user_id?: string }).user_id === userId && (row.role === 'user' || row.role === 'assistant') && typeof row.content === 'string').reverse().map(({ role, content, created_at }) => ({ role, content, created_at }));
+    const ordered = rows
+      .filter(row => (row as CrossDeviceMessage & { user_id?: string }).user_id === userId
+        && (row.role === 'user' || row.role === 'assistant')
+        && typeof row.content === 'string')
+      .reverse() // the query asks newest-first; the model needs oldest-first
+      .map(({ role, content, created_at }) => ({ role, content, created_at }));
+    return repairTurnOrder(ordered);
   } catch {
     return [];
   }
+}
+
+/**
+ * Put a turn back in the order it happened.
+ *
+ * Rows were written two at a time in one insert, so the database stamped the
+ * question and the answer with the *same* `created_at` — and a tie has no
+ * defined order. Read back, that means the model can be handed an answer before
+ * the question it answers, which is the server-side half of the inversion the
+ * exported transcripts show in the UI.
+ *
+ * New rows are now stamped 1 ms apart (see `persistCrossDeviceHistory`), but
+ * everything already stored keeps its tie, so the pair is repaired on the way
+ * out as well. Only same-instant assistant→user pairs are touched: a real
+ * ordering, however odd, is left alone.
+ */
+export function repairTurnOrder<T extends { role: string; created_at?: string }>(rows: T[]): T[] {
+  const out = [...rows];
+  for (let i = 1; i < out.length; i++) {
+    const previous = out[i - 1];
+    const current = out[i];
+    const sameInstant = Boolean(previous.created_at) && previous.created_at === current.created_at;
+    if (sameInstant && previous.role === 'assistant' && current.role === 'user') {
+      out[i - 1] = current;
+      out[i] = previous;
+    }
+  }
+  return out;
 }
 
 export async function persistCrossDeviceHistory(
@@ -68,9 +102,30 @@ export async function persistCrossDeviceHistory(
 ): Promise<void> {
   if (!userId || !isSupabaseConfigured()) return;
   const { url, key } = getSupabaseConfig();
+  /*
+   * Explicit, staggered timestamps.
+   *
+   * Left to the column default, both rows of a turn were stamped by the same
+   * statement and came back with the same instant, so reading the history gave
+   * the model a coin-flip on whether the answer preceded its question. A
+   * millisecond is enough to make the order a fact rather than a tie.
+   */
+  const turnStartedAt = Date.now();
   const records = [
-    { user_id: userId, role: 'user', content: userMessage, metadata: metadata || {} },
-    { user_id: userId, role: 'assistant', content: assistantMessage, metadata: metadata || {} },
+    {
+      user_id: userId,
+      role: 'user',
+      content: userMessage,
+      created_at: new Date(turnStartedAt).toISOString(),
+      metadata: metadata || {},
+    },
+    {
+      user_id: userId,
+      role: 'assistant',
+      content: assistantMessage,
+      created_at: new Date(turnStartedAt + 1).toISOString(),
+      metadata: metadata || {},
+    },
   ];
   try {
     await fetchWithTimeout(`${url}/rest/v1/chat_history`, {

@@ -44,8 +44,8 @@ const PROVIDER_STALL_COOLDOWN_MS = 120_000; // set only after 2+ distinct models
 // deliver a token. Cap (a) the wait for the first token and (b) the gap between
 // subsequent tokens. On expiry, abort the attempt's AbortController first so the
 // underlying fetch/reader cancels immediately instead of blocking generator.return().
-const FIRST_TOKEN_WATCHDOG_MS = 15_000;
-const TOKEN_GAP_WATCHDOG_MS   = 25_000;
+const FIRST_TOKEN_WATCHDOG_MS = Number(process.env.SOHAM_FIRST_TOKEN_MS) || 15_000;
+const TOKEN_GAP_WATCHDOG_MS   = Number(process.env.SOHAM_TOKEN_GAP_MS) || 25_000;
 
 class StreamWatchdogError extends Error {
   constructor(afterTokens: number, timeoutMs: number) {
@@ -241,6 +241,32 @@ interface FallbackResult {
   modelUsed: string;
   attempts: FallbackAttempt[];
   fallbackTriggered: boolean;
+}
+
+/**
+ * Why this answer came from the model it came from.
+ *
+ * `fallbackTriggered` alone could not say this, and the field that carried it to
+ * the client (`autoRouted`) was read as the opposite of what it meant: a
+ * transcript shows four different models answering one conversation, with the
+ * badge appearing only on the turn where a provider had actually failed. The
+ * three cases are genuinely different to a person:
+ *
+ *   • `requested` — the model that was asked for answered. Nothing to explain.
+ *   • `auto`      — the router picked the model (a routed chain, or a chain that
+ *                   skipped a model that was cooling down). Normal operation.
+ *   • `fallback`  — an earlier model was tried and failed. `failedAttempts`
+ *                   counts them; this is the case worth surfacing.
+ */
+export type RouteReason = 'requested' | 'auto' | 'fallback';
+
+export interface StreamRouteMeta {
+  modelUsed: string;
+  fallbackTriggered: boolean;
+  routeReason: RouteReason;
+  /** Models that were tried and errored before this one answered. */
+  failedAttempts: number;
+  toolsUsed?: string[];
 }
 
 /**
@@ -566,7 +592,7 @@ export async function* streamWithSmartFallback(
     category?: ModelCategory;
   },
   onModelSelected?: (modelId: string) => void
-): AsyncGenerator<string, { modelUsed: string; fallbackTriggered: boolean; toolsUsed?: string[] }, unknown> {
+): AsyncGenerator<string, StreamRouteMeta, unknown> {
   const registry = getModelRegistry();
   const startTime = Date.now();
   const MAX_TOTAL_TIME = 55000;
@@ -615,6 +641,20 @@ export async function* streamWithSmartFallback(
 
   const maxModelsToTry = Math.min(modelsToTry.length, 12);
   const failures: string[] = [];
+  /** Attempts that errored (not ones merely skipped as unavailable). */
+  let failedAttempts = 0;
+
+  /*
+   * Report *why* this model answered. A routed chain (`modelChain`) is the
+   * auto-router's choice, so an answer from it is `auto`; a single pinned model
+   * that was honoured is `requested`; anything reached after a real error is
+   * `fallback`, whatever the routing mode was.
+   */
+  const routeReasonFor = (index: number): RouteReason => {
+    if (failedAttempts > 0 && index > 0) return 'fallback';
+    if (index > 0 || !hasForcedSingleModelStream) return 'auto';
+    return 'requested';
+  };
 
   for (let i = 0; i < maxModelsToTry; i++) {
     const model = modelsToTry[i];
@@ -661,7 +701,7 @@ export async function* streamWithSmartFallback(
           ? (response.usage.promptTokens + response.usage.completionTokens)
           : (requestBudget.inputTokens + Math.ceil(streamedChars / 3.5));
         recordModelTokenUsage(model.id, usedTokens);
-        return { modelUsed: model.id, fallbackTriggered: i > 0, toolsUsed: response.toolsUsed };
+        return { modelUsed: model.id, fallbackTriggered: i > 0, routeReason: routeReasonFor(i), failedAttempts, toolsUsed: response.toolsUsed };
       } else if (adapter.generateStream) {
         const subGen = adapter.generateStream({ ...request, model, signal: attemptController.signal });
         let next = await nextStreamEvent(subGen, 0, attemptController);
@@ -682,7 +722,7 @@ export async function* streamWithSmartFallback(
 
       recordSuccess(model.id);
       recordModelTokenUsage(model.id, requestBudget.inputTokens + Math.ceil(streamedChars / 3.5));
-      return { modelUsed: model.id, fallbackTriggered: i > 0 };
+      return { modelUsed: model.id, fallbackTriggered: i > 0, routeReason: routeReasonFor(i), failedAttempts };
     } catch (error) {
       attemptController.abort();
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -691,6 +731,7 @@ export async function* streamWithSmartFallback(
         : errorMessage;
       console.error(`[Stream] Failed with ${model.name} (${model.provider}/${model.modelId}):`, diagnostic);
       failures.push(`${model.provider}/${model.modelId}: ${diagnostic}`);
+      failedAttempts++;
       recordFailure(model.id);
       recordFailureOutcome(model, error);
       // Once any token has been sent, switching providers would splice two answers
