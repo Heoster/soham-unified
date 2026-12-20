@@ -297,18 +297,40 @@ const LEVEL_STYLE: Record<HealthLevel, string> = {
 /** Print a probe result. Summary on the collapsed line, detail inside. */
 export function logServerHealth(
   summary: ServerHealthSummary,
-  logger: Pick<Console, 'groupCollapsed' | 'groupEnd' | 'log' | 'table' | 'warn' | 'info'> = console,
+  logger: Pick<Console, 'groupCollapsed' | 'groupEnd' | 'log' | 'table' | 'warn' | 'info' | 'debug'> = console,
 ): void {
   const where = summary.notConfigured
     ? 'backend not configured'
     : `${summary.httpStatus ? `HTTP ${summary.httpStatus}` : 'no response'} · ${summary.latencyMs} ms`;
+
+  const line = describeHealth(summary);
+
+  /*
+   * Identity first, because it has to be visible even when the probe says the
+   * backend is fine — and because the healthy path below returns early.
+   */
+  const identityBroken = Boolean(summary.identity && (!summary.identity.ready || summary.identity.mismatch));
+
+  /*
+   * A healthy probe is not news.
+   *
+   * It used to print a `SOHAM backend OK HTTP 200 · 422 ms` line on every page
+   * view — informational, but it is the first thing anyone reading this console
+   * asks about, and burying real errors under a green line is worse than saying
+   * nothing. Healthy runs now log at `debug`: gone from the default view, still
+   * there for anyone who turns on verbose logging (or opens the Network tab,
+   * where the same probe is visible as `GET /api/soham/health`).
+   */
+  if (summary.level === 'ok' && !identityBroken) {
+    logger.debug(`SOHAM backend OK — ${where} · ${line}`);
+    return;
+  }
 
   logger.groupCollapsed(
     `%cSOHAM backend ${summary.level.toUpperCase()}%c ${where}`,
     LEVEL_STYLE[summary.level],
     'color:inherit;font-weight:400',
   );
-  const line = describeHealth(summary);
   logger.log(line);
 
   // Only when the one-liner does not already say it — no point printing the
@@ -344,6 +366,7 @@ export function logServerHealth(
     );
   }
 
+
   /*
    * Identity gets its own line even when the backend calls itself healthy.
    *
@@ -351,7 +374,7 @@ export function logServerHealth(
    * the product forgetting the user, which reads like a model problem — and
    * that is exactly how it was read for five days.
    */
-  if (summary.identity && (!summary.identity.ready || summary.identity.mismatch)) {
+  if (identityBroken && summary.identity) {
     logger.warn(
       '[SOHAM] the backend cannot verify sign-ins: signed-in requests will be served anonymously ' +
         `(provider: ${summary.identity.provider}). ${summary.identity.problem ?? ''}`.trim(),
@@ -377,7 +400,10 @@ export function __resetHealthProbeForTests(): void {
  */
 export async function probeAndLogServerHealth(
   fetcher: HealthFetcher = proxyHealthFetcher,
-  logger: Pick<Console, 'groupCollapsed' | 'groupEnd' | 'log' | 'table' | 'warn' | 'info' | 'error'> = console,
+  logger: Pick<
+    Console,
+    'groupCollapsed' | 'groupEnd' | 'log' | 'table' | 'warn' | 'info' | 'error' | 'debug'
+  > = console,
 ): Promise<ServerHealthSummary> {
   if (lastResult && Date.now() - probedAt < MIN_PROBE_GAP_MS) return lastResult;
 

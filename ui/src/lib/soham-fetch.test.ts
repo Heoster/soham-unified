@@ -371,6 +371,20 @@ describe('sohamFetch — identity outage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('can be told not to retry a write that cannot succeed', async () => {
+    /*
+     * Fire-and-forget writes (memory extraction) opt out. A retry cannot fix a
+     * misconfigured verifier, and it made the console show each such write
+     * twice — three failed extracts became six identical 503s.
+     */
+    fetchMock.mockResolvedValue(fail(503, { error: 'IDENTITY_UNAVAILABLE', retryable: true }));
+
+    await expect(
+      sohamFetch('/memory/extract', { method: 'POST' }, { retryIdentityOutage: false }),
+    ).rejects.toMatchObject({ status: 503, code: 'IDENTITY_UNAVAILABLE' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('does not retry a 503 that is not an identity outage', async () => {
     fetchMock.mockResolvedValue(fail(503, { error: 'SERVICE_UNAVAILABLE' }));
 

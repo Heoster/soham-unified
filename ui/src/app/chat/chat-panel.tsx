@@ -10,6 +10,7 @@ import {useState, useRef, useEffect, useCallback} from 'react';
 import {useAuth} from '@/hooks/use-auth';
 import {useAccountScope, trackRequest} from '@/lib/account-scope';
 import {buildMemoryPayload, sessionHeaders, type MemoryPayloadItem} from '@/lib/device-memory-sync';
+import type {DBMemoryEntry} from '@/lib/indexed-db';
 import {hybridTTS} from '@/lib/hybrid-tts';
 import {VoiceFilter} from '@/lib/voice-filter';
 import {cleanResponseHeaders} from '@/lib/chat-markdown';
@@ -137,6 +138,50 @@ const IDENTITY_REFRESH_INTERVAL_MS = 5 * 60_000;
 let lastIdentityRefreshMs = 0;
 /** The console line about identity is worth saying once per page, not per turn. */
 let identityDegradedLogged = false;
+/**
+ * Whether the server has recently proved it can verify this user.
+ *
+ * Starts optimistic — most sessions are fine — and is cleared the moment a turn
+ * comes back degraded or a private call is refused. It exists so a broken
+ * verifier stops being hammered: `/memory` fails closed, so every reply after
+ * the first would otherwise add a 503 to the console for no benefit.
+ */
+let identityVerifiedThisSession = true;
+
+/**
+ * Keep one turn's facts in this browser's own store.
+ *
+ * Used for anonymous visitors, for a signed-in user whose token could not be
+ * verified, and as the fallback when the account route refuses mid-conversation
+ * — the three cases where the server cannot own the memory. Nothing here is
+ * stored server-side; the browser keeps the result.
+ */
+async function keepTurnOnDevice(input: {
+  userMessage: string;
+  assistantResponse: string;
+  memories: ReadonlyArray<Pick<DBMemoryEntry, 'content' | 'category' | 'enabled'>>;
+}): Promise<number> {
+  const {buildMemoryPayload: buildPayload, syncFinishedTurn} = await import('@/lib/device-memory-sync');
+  const {storeDeviceMemories} = await import('@/lib/device-memory');
+  /*
+   * One call does three things the separate extract route could not: it
+   * extracts, it merges what it found against the list this browser already
+   * has (so "prefers short answers" does not accumulate once per turn), and it
+   * warms the server's session scratchpad, which is what keeps a reload from
+   * blanking the conversation.
+   */
+  const merged = await syncFinishedTurn({
+    userMessage: input.userMessage,
+    assistantResponse: input.assistantResponse,
+    memories: buildPayload(input.memories),
+  });
+  if (!merged) return 0;
+
+  const known = new Set(input.memories.map(memory => memory.content.trim().toLowerCase()));
+  const fresh = merged.filter(memory => !known.has(memory.content.trim().toLowerCase()));
+  if (fresh.length === 0) return 0;
+  return storeDeviceMemories(fresh);
+}
 
 function refreshIdentityAfterDegradedTurn(user: {getIdToken: (force?: boolean) => Promise<string>} | null): void {
   if (!user) return;
@@ -861,6 +906,13 @@ export function ChatPanel({
           routeReason: result.routeReason,
         };
 
+        /*
+         * Trust this turn's word for the rest of the session: a verified turn
+         * re-arms the private routes, a degraded one stops them. Recovery must
+         * not need a reload, and a broken verifier must not be asked again.
+         */
+        identityVerifiedThisSession = !identityDegraded;
+
         if (identityDegraded) {
           refreshIdentityAfterDegradedTurn(user);
           /*
@@ -961,39 +1013,28 @@ export function ChatPanel({
          * stores nothing server-side, and it is the only copy this browser can
          * keep for a turn the server could not attribute.
          */
-        const useDeviceMemoryPath = !user?.uid || identityDegraded;
-        if (useDeviceMemoryPath && finalContent && settingsRef.current.memoryEnabled !== false) {
+        const memoryOn = settingsRef.current.memoryEnabled !== false;
+        /*
+         * Which route this turn's facts take.
+         *
+         * The account route needs a verified uid: `/memory` fails closed, so for
+         * an anonymous visitor, an unverifiable sign-in, or a session where the
+         * server has already refused once, calling it only produces a 503 in the
+         * console. Those cases keep the fact on the device instead — which is
+         * also the only copy that can exist for a turn the server could not
+         * attribute.
+         */
+        const useDeviceMemoryPath =
+          !user?.uid || identityDegraded || !identityVerifiedThisSession;
+
+        if (memoryOn && finalContent && useDeviceMemoryPath) {
           void (async () => {
             try {
-              const {buildMemoryPayload: buildPayload, syncFinishedTurn} = await import(
-                '@/lib/device-memory-sync'
-              );
-              const {storeDeviceMemories} = await import('@/lib/device-memory');
-              /*
-               * One call does three things the separate extract route could not:
-               * it extracts, it merges what it found against the list this
-               * browser already has (so "prefers short answers" does not
-               * accumulate once per turn), and it warms the server's
-               * session scratchpad, which is what keeps a reload from blanking
-               * the conversation.
-               *
-               * The browser still owns the result: only the new facts are
-               * written, and only into this device's bucket.
-               */
-              const merged = await syncFinishedTurn({
+              const stored = await keepTurnOnDevice({
                 userMessage: messageContent,
                 assistantResponse: finalContent,
-                memories: buildPayload(memoriesRef.current),
+                memories: memoriesRef.current,
               });
-              if (!merged) return;
-
-              const known = new Set(
-                memoriesRef.current.map(memory => memory.content.trim().toLowerCase()),
-              );
-              const fresh = merged.filter(memory => !known.has(memory.content.trim().toLowerCase()));
-              if (fresh.length === 0) return;
-
-              const stored = await storeDeviceMemories(fresh);
               if (stored > 0) {
                 // The panel reads this on its next mount; nothing else needs to
                 // know. Logged without content — memory is private.
@@ -1005,20 +1046,31 @@ export function ChatPanel({
           })();
         }
 
-        if (user.uid && !identityDegraded && finalContent) {
-          const {sohamFetch: memoryFetch} = await import('@/lib/soham-fetch');
-          const {buildMemoryExtractPayload, readExtractedMemories} = await import(
-            '@/lib/memory-extract-client'
-          );
-          memoryFetch('/memory/extract', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(buildMemoryExtractPayload(messageContent, finalContent, user.uid)),
-          })
-            .then(r => r.json())
-            .then(async (data) => {
+        if (user.uid && !identityDegraded && identityVerifiedThisSession && finalContent && memoryOn) {
+          void (async () => {
+            try {
+              const {sohamFetch: memoryFetch} = await import('@/lib/soham-fetch');
+              const {buildMemoryExtractPayload, readExtractedMemories} = await import(
+                '@/lib/memory-extract-client'
+              );
+              /*
+               * No outage retry here: a 503 means the verifier is misconfigured,
+               * and retrying a write that cannot succeed only doubles the failed
+               * requests. The catch below keeps the fact on the device instead,
+               * so a broken identity degrades memory rather than ending it.
+               */
+              const response = await memoryFetch(
+                '/memory/extract',
+                {
+                  method: 'POST',
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify(buildMemoryExtractPayload(messageContent, finalContent, user.uid)),
+                },
+                {retryIdentityOutage: false},
+              );
+              const data = await response.json();
               const extracted = readExtractedMemories(data);
-              if (extracted.length === 0 || !user?.uid) return;
+              if (extracted.length === 0) return;
               const { idbPutMemory } = await import('@/lib/indexed-db');
               const now = new Date().toISOString();
               for (const mem of extracted) {
@@ -1033,8 +1085,32 @@ export function ChatPanel({
                   updatedAt: now,
                 });
               }
-            })
-            .catch(() => {});
+            } catch {
+              /*
+               * The server refused (503 identity outage, 401 stale token, 403
+               * mismatch). Stop asking for the rest of the session and keep this
+               * turn on the device, which is the same boundary the anonymous
+               * path uses.
+               */
+              identityVerifiedThisSession = false;
+              if (!identityDegradedLogged) {
+                identityDegradedLogged = true;
+                console.warn(
+                  '[Memory] the server would not accept this session\'s memory write, ' +
+                    'so it is being kept on this device instead.',
+                );
+              }
+              try {
+                await keepTurnOnDevice({
+                  userMessage: messageContent,
+                  assistantResponse: finalContent,
+                  memories: memoriesRef.current,
+                });
+              } catch {
+                // Nothing left to do: the reply already landed.
+              }
+            }
+          })();
         }
 
         // Auto-speak if enabled

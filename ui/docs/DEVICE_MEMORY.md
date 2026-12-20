@@ -170,6 +170,16 @@ not be checked — and it is now honest about it:
 | `done` event | `degradedLayers: ['identity']`, `identityIssue: 'invalid' \| 'unavailable'`, and `identityCode` naming the cause (`PROJECT_MISMATCH`, `TOKEN_EXPIRED`, …) |
 | Diagnosing it | `GET /api/whoami` with the same `X-User-Token`; `GET /api/health` → `identity` block; one console line per page |
 
+The client remembers that refusal for the rest of the page: once a turn comes back
+degraded, `/memory/extract` is not called again until a reload, so a misconfigured
+verifier costs one degraded turn instead of a 503 on every reply. The same applies
+if the account route refuses mid-conversation — the turn's facts go to the device
+store instead, and one console line says so:
+
+```
+[Memory] the server would not accept this session's memory write, so it is being kept on this device instead.
+```
+
 The client also renews the ID token once (throttled to five minutes) after such a
 turn. A stale token is the common cause, and the refresh in `soham-fetch` never
 fires on its own: the middleware answers 200 rather than 401, which is the price

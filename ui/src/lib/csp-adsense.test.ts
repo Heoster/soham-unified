@@ -69,6 +69,28 @@ describe('AdSense CSP allow-list', () => {
     expect(directive('frame-src')).toContain('*.adtrafficquality.google');
   });
 
+  it('allows it in img-src, which is how the viewability beacon is fetched', () => {
+    /*
+     * The production error was `Loading the image
+     * 'https://ep1.adtrafficquality.google/pagead/sodar?…' violates the
+     * following Content Security Policy directive: "img-src …"` — the beacon is
+     * a renderless 1×1 image, not a fetch, so `connect-src` does not cover it.
+     * Every page showing an ad logged this once, and a beacon that never
+     * arrives is an impression the network cannot count.
+     */
+    expect(directive('img-src')).toContain('*.adtrafficquality.google');
+  });
+
+  it('lists the beacon host in every directive that fetches it', () => {
+    // Four separate gates, four chances to miss one — the bug this file was
+    // written for. Checked as a set so a future host needs all four at once.
+    for (const name of ['script-src', 'connect-src', 'frame-src', 'img-src']) {
+      expect(directive(name), `${name} is missing the beacon host`).toContain(
+        '*.adtrafficquality.google',
+      );
+    }
+  });
+
   it('keeps the AdSense loader host in script-src', () => {
     expect(directive('script-src')).toContain('pagead2.googlesyndication.com');
   });

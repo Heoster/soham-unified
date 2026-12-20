@@ -55,6 +55,7 @@ const BACKEND_REPORT = {
 const logger = () => ({
   groupCollapsed: vi.fn(),
   groupEnd: vi.fn(),
+  debug: vi.fn(),
   log: vi.fn(),
   table: vi.fn(),
   warn: vi.fn(),
@@ -300,6 +301,54 @@ describe('logServerHealth', () => {
   it('ignores an identity block it cannot read', () => {
     const summary = summarizeHealthPayload({ ...BACKEND_REPORT, identity: { provider: 'firebase' } }, 200, 5);
     expect(summary.identity).toBeUndefined();
+  });
+
+  /*
+   * A healthy probe used to print `SOHAM backend OK HTTP 200 · 422 ms` on every
+   * page view. Informational — but it is the first line anyone reads in this
+   * console, and a green line above real errors teaches people to ignore the
+   * console. Healthy runs are `debug` only.
+   */
+  const HEALTHY_REPORT = {
+    status: 'ok',
+    server: 'soham-backend',
+    summary: { totalProviders: 25, ok: 25, degraded: 0, down: 0, totalEndpoints: 34 },
+    providers: { groq: { status: 'ok', configured: true, keyEnvVar: 'GROQ_API_KEY' } },
+  };
+
+  it('says nothing at info level when everything is healthy', () => {
+    const sink = logger();
+
+    logServerHealth(summarizeHealthPayload(HEALTHY_REPORT, 200, 422), sink);
+
+    expect(sink.groupCollapsed).not.toHaveBeenCalled();
+    expect(sink.log).not.toHaveBeenCalled();
+    expect(sink.warn).not.toHaveBeenCalled();
+    // Still findable with verbose logging on.
+    expect(String(sink.debug.mock.calls[0]?.[0])).toContain('SOHAM backend OK');
+  });
+
+  it('still warns about identity when the backend calls itself healthy', () => {
+    /*
+     * The trap in the quiet path: a healthy backend that cannot verify tokens
+     * logs nothing at info level, so the one failure mode that is invisible to
+     * users must escape it. Without this, misconfiguring Firebase would remove
+     * the only line that names it.
+     */
+    const sink = logger();
+
+    logServerHealth(
+      summarizeHealthPayload(
+        { ...HEALTHY_REPORT, identity: { provider: 'firebase', ready: false, problem: 'KEY_SET_UNAVAILABLE' } },
+        200,
+        422,
+      ),
+      sink,
+    );
+
+    expect(String(sink.warn.mock.calls[0]?.[0])).toContain('cannot verify sign-ins');
+    // And the detail is available, not just a one-liner.
+    expect(sink.groupCollapsed).toHaveBeenCalledTimes(1);
   });
 
   it('warns loudly when the backend is down', () => {
