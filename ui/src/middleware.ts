@@ -99,7 +99,17 @@ const SECURITY_HEADERS: Record<string, string> = {
      * base64 `data:` URLs, which the `data:` source already covers.
      */
     withVercelToolbar(
-      "img-src 'self' data: blob: https://*.supabase.co https://*.googleapis.com https://*.googleusercontent.com https://soham-ai.vercel.app https://lh3.googleusercontent.com https://i.ytimg.com https://img.youtube.com https://image.pollinations.ai https://pagead2.googlesyndication.com https://*.googlesyndication.com https://*.g.doubleclick.net https://*.google.com"
+      /*
+       * `https://*.adtrafficquality.google` is the one ad host that arrives as an
+       * *image*, not a script: Auto Ads' SODAR viewability beacon is a
+       * renderless 1×1 `pagead/sodar?…` gif fired from an ad iframe. It was
+       * listed in `script-src`, `frame-src` and `connect-src` but not here, so
+       * the beacon was blocked and the browser logged a CSP violation on every
+       * page that showed an ad. Blocking it is not harmless: it is how the
+       * network decides an impression was actually seen, so a blocked beacon
+       * discounts impressions and can starve the account of ad fill.
+       */
+      "img-src 'self' data: blob: https://*.supabase.co https://*.googleapis.com https://*.googleusercontent.com https://soham-ai.vercel.app https://lh3.googleusercontent.com https://i.ytimg.com https://img.youtube.com https://image.pollinations.ai https://pagead2.googlesyndication.com https://*.googlesyndication.com https://*.g.doubleclick.net https://*.google.com https://*.adtrafficquality.google"
     ),
     // Media (audio/video)
     "media-src 'self' blob: data:",

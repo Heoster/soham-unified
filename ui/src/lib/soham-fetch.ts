@@ -162,6 +162,14 @@ export interface SohamFetchOptions {
    * server-side history. Set it false *only* for genuinely public endpoints.
    */
   requireUser?: boolean;
+  /**
+   * Whether a `503 IDENTITY_UNAVAILABLE` is worth retrying once. Default true.
+   *
+   * Set it false for fire-and-forget writes (memory extraction): a retry cannot
+   * succeed while the verifier is misconfigured, and it doubles both the failed
+   * requests in the console and the noise in the backend log.
+   */
+  retryIdentityOutage?: boolean;
 }
 
 /**
@@ -177,6 +185,13 @@ export async function sohamFetch(
   options: SohamFetchOptions = {},
 ): Promise<Response> {
   const requireUser = options.requireUser ?? true;
+  /*
+   * The identity-outage retry is right for a *read* the user is waiting on and
+   * wrong for a fire-and-forget write: retrying there doubles the failed
+   * requests in the console and in the backend's log without changing anything,
+   * because the outage lasts as long as the misconfiguration does.
+   */
+  const retryIdentityOutage = options.retryIdentityOutage ?? true;
 
   const send = async (forceRefresh: boolean): Promise<Response> => {
     /*
@@ -241,7 +256,7 @@ export async function sohamFetch(
    * retrying after a beat is what the user would otherwise have to do by hand.
    * Only that exact code is retried: a 503 from anything else is a real outage.
    */
-  if (response.status === 503 && (await isIdentityOutage(response))) {
+  if (retryIdentityOutage && response.status === 503 && (await isIdentityOutage(response))) {
     await new Promise(resolve => setTimeout(resolve, IDENTITY_RETRY_DELAY_MS));
     response = await send(false);
   }

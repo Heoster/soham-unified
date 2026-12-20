@@ -74,3 +74,21 @@ Auto Ads keeps working either way; the two are not exclusive.
   violations.
 - The chat break carries `data-soham-ad-break="chat"` so it can be found in the
   DOM without guessing.
+
+### The beacon that arrived as an image
+
+`https://ep1.adtrafficquality.google/pagead/sodar?…` is Auto Ads' viewability
+beacon, and it is fetched as a **1×1 renderless image**, not a script or a fetch.
+The host was allowed in `script-src`, `connect-src` and `frame-src` but not in
+`img-src`, so every page that showed an ad logged:
+
+```
+Loading the image 'https://ep1.adtrafficquality.google/pagead/sodar?…' violates
+the following Content Security Policy directive: "img-src …"
+```
+
+That is not cosmetic. The beacon is how the network decides an impression was
+actually seen; blocking it discounts impressions and can starve the account of
+fill. The fix is one source in `img-src` (`src/middleware.ts`), and
+`csp-adsense.test.ts` now asserts the host in **all four** directives at once, so
+a host that needs four gates cannot be added to three.
