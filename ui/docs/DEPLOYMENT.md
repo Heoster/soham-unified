@@ -66,9 +66,11 @@ FIREBASE_PROJECT_ID=<same value as NEXT_PUBLIC_FIREBASE_PROJECT_ID above>
 They are easy to get wrong because they are two variables in two dashboards.
 When they disagree the server cannot check any token, serves every signed-in
 request anonymously, and nothing else in the product fails — see
-[`FIREBASE_ENV.md`](./FIREBASE_ENV.md) for both halves side by side with this
-project's real values, [`FIREBASE_AUTH_SETUP.md`](./FIREBASE_AUTH_SETUP.md) and
-[`AUTH_UNAVAILABLE.md`](./AUTH_UNAVAILABLE.md). Verify with:
+[`FIREBASE_AUTH_SETUP.md`](./FIREBASE_AUTH_SETUP.md) and
+[`AUTH_UNAVAILABLE.md`](./AUTH_UNAVAILABLE.md). The two `*.example` files
+(`ui/.env.local.example`, `server/env.example`) carry the variable names with
+placeholders; real values belong in the Vercel and Render dashboards, never in
+this repository. Verify with:
 
 ```bash
 curl -s https://<backend>/api/whoami -H "Authorization: Bearer $SOHAM_API_KEY" \
