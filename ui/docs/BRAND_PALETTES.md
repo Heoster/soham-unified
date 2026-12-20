@@ -11,6 +11,26 @@ drops under its floor.
 
 ---
 
+## 0. Which palette the app runs on
+
+The interface is painted with **the palette measured in section 1** — the blue
+(`#2A6DF4`, `hsl(220 90% 56%)`) and violet (`#7C3BED`, `hsl(262 83% 58%)`) that
+`ui/src/app/globals.css` has always used, restored after a short-lived repaint in
+the mark's orange/lime/sky.
+
+Two separate things, deliberately:
+
+| | Colour | Where |
+|---|---|---|
+| **The mark** | orange `#FF7A00`, lime `#A8E400`, sky `#75C6DD` | `soham-mark.tsx`, the handwritten ink, `pdf-export.ts` — the identity |
+| **The interface** | blue `220 90% 56%`, violet `262 83% 58%` | `--primary`, `--accent`, `--ring`, `--brand-violet`, the chart series, the sidebar |
+
+A logo does not owe a UI its palette. Three saturated arcs behind white text
+would have cost legibility on every button and every label, which is what the
+repaint had to work around by deepening the orange until it stopped looking like
+the mark anyway. The ten systems in section 2 remain the alternatives if the
+interface is ever repainted on purpose — each one is measured, not proposed.
+
 ## 1. The old UI, by weight
 
 Read this as *share of a typical screen*, with the source measurement underneath.
