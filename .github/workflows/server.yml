@@ -104,6 +104,12 @@ jobs:
       - name: Run cross-user isolation security tests
         run: npm run test:user-isolation
 
+      # The device-memory gate is what decides whether a conversation reaches
+      # the model at all, and the turn-order repair is what stops a question
+      # being handed over after its own answer. Both are cheap and offline.
+      - name: Run device memory and history-order checks (mocked)
+        run: npm run test:device-memory
+
       # Render may omit devDependencies; postinstall must still compile.
       - name: Verify production-only install and build
         run: npm ci --omit=dev && npm run typecheck && npm run build

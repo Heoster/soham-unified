@@ -21,6 +21,47 @@ import {
 /** Title given to a chat until its first message renames it. */
 export const NEW_CHAT_TITLE = 'New Chat';
 
+/**
+ * A timestamp that always moves forward.
+ *
+ * `addMessage` stamps `new Date().toISOString()` when it is called, and the
+ * assistant placeholder is added a few synchronous lines after the user's
+ * message — so in practice both landed on the **same millisecond**. Messages are
+ * read back sorted by `createdAt` alone, which left the order of a question and
+ * its answer to the tie-break: transcripts show whole conversations rendering
+ * answer-first, and a reload can swap a turn around.
+ *
+ * Nothing can be inferred from two records that claim the same instant, so make
+ * the clock strictly increasing instead. Each turn's reply is now at least 1 ms
+ * after its question, and two messages can never share a timestamp — including
+ * across a device clock that jumps backwards.
+ */
+let lastStampMs = 0;
+
+export function nextMessageTimestamp(nowMs: number = Date.now()): string {
+  lastStampMs = Math.max(nowMs, lastStampMs + 1);
+  return new Date(lastStampMs).toISOString();
+}
+
+/** Test hook: forget the last stamp so a case starts from a clean clock. */
+export function __resetMessageClockForTests(): void {
+  lastStampMs = 0;
+}
+
+/**
+ * Adopt the newest timestamp already on disk.
+ *
+ * Without this, a device clock that moved *backwards* since a chat was written
+ * would produce new messages that sort before the ones above them — the same
+ * answer-above-question symptom by a different route. Loading a chat therefore
+ * raises the floor to whatever that chat already contains.
+ */
+export function adoptMessageTimestamp(iso: string | undefined): void {
+  if (!iso) return;
+  const ms = Date.parse(iso);
+  if (Number.isFinite(ms) && ms > lastStampMs) lastStampMs = ms;
+}
+
 function toDBChat(chat: Chat): DBChat {
   return { id: chat.id, userId: chat.userId, title: chat.title, createdAt: chat.createdAt, updatedAt: chat.updatedAt };
 }
@@ -49,6 +90,9 @@ function toDBMessage(msg: Message, chatId: string, userId: string): DBMessage {
     agentTools: msg.agentTools,
     responseTime: msg.responseTime,
     degradedLayers: msg.degradedLayers,
+    identityIssue: msg.identityIssue,
+    routeReason: msg.routeReason,
+    errorCode: msg.errorCode,
     failed: msg.failed,
   };
 }
@@ -79,6 +123,15 @@ function fromDBMessage(db: DBMessage): Message {
     degradedLayers: Array.isArray(db.degradedLayers)
       ? db.degradedLayers.filter((layer): layer is string => typeof layer === 'string')
       : undefined,
+    identityIssue:
+      db.identityIssue === 'invalid' || db.identityIssue === 'unavailable'
+        ? db.identityIssue
+        : undefined,
+    routeReason:
+      db.routeReason === 'requested' || db.routeReason === 'auto' || db.routeReason === 'fallback'
+        ? db.routeReason
+        : undefined,
+    errorCode: typeof db.errorCode === 'string' ? db.errorCode : undefined,
     failed: db.failed === true ? true : undefined,
   };
 }
@@ -116,10 +169,13 @@ function repairEmptyReply(message: Message): Message {
 
 async function loadChatMessages(chatId: string): Promise<Message[]> {
   const dbMsgs = await idbGetMessages(chatId);
-  return dbMsgs
+  const loaded = dbMsgs
     .map(fromDBMessage)
     .filter(msg => !isLegacyWelcomeMessage(msg))
     .map(repairEmptyReply);
+  // New turns must sort after everything already in this chat.
+  for (const message of loaded) adoptMessageTimestamp(message.createdAt);
+  return loaded;
 }
 
 /**
@@ -286,7 +342,7 @@ export function useChatHistory() {
   const addMessage = useCallback(
     (chatId: string, message: Omit<Message, 'id' | 'createdAt'>, newTitle?: string, skipPersist = false) => {
       const ownerId = userId ?? 'guest';
-      const now = new Date().toISOString();
+      const now = nextMessageTimestamp();
       const newMsg: Message = { ...message, id: crypto.randomUUID(), createdAt: now };
 
       // Optimistic UI update
@@ -341,6 +397,9 @@ export function useChatHistory() {
           | 'agentTools'
           | 'responseTime'
           | 'degradedLayers'
+          | 'identityIssue'
+          | 'routeReason'
+          | 'errorCode'
           | 'failed'
         >
       >

@@ -64,6 +64,9 @@ interface ChatPanelProps {
         | 'agentTools'
         | 'responseTime'
         | 'degradedLayers'
+        | 'identityIssue'
+        | 'routeReason'
+        | 'errorCode'
         | 'failed'
       >
     >
@@ -96,6 +99,12 @@ interface SSEEvent {
   agentPlannedBy?: string;
   /** `done` — data layers that failed this turn. */
   degradedLayers?: string[];
+  /** `done` — why a sign-in could not be checked ('invalid' | 'unavailable'). */
+  identityIssue?: 'invalid' | 'unavailable';
+  /** `done` — why this model answered ('requested' | 'auto' | 'fallback'). */
+  routeReason?: 'requested' | 'auto' | 'fallback';
+  /** `error` — machine code behind a failed turn (e.g. STREAM_FAILED). */
+  code?: string;
   /**
    * Video playback fields. The backend emits these on a `play` event before
    * the model has finished writing, so the player can mount immediately.
@@ -106,6 +115,33 @@ interface SSEEvent {
   candidates?: Array<Record<string, unknown>>;
   message?: string;
   data?: Record<string, unknown>;
+}
+
+/**
+ * Ask Firebase for a fresh ID token after a turn the server could not verify.
+ *
+ * A stale or skewed token is the common cause, and the client already knows how
+ * to renew one — it just never got the chance: the middleware degrades an
+ * unverifiable request to an anonymous 200 instead of a 401, so the refresh in
+ * `soham-fetch` never fires. This closes that loop without making the outage
+ * worse: if the token was not the problem, a refresh costs one request and the
+ * next turn degrades the same way, exactly as before.
+ *
+ * Throttled because a persistent misconfiguration would otherwise burn a token
+ * refresh on every single reply.
+ */
+const IDENTITY_REFRESH_INTERVAL_MS = 5 * 60_000;
+let lastIdentityRefreshMs = 0;
+
+function refreshIdentityAfterDegradedTurn(user: {getIdToken: (force?: boolean) => Promise<string>} | null): void {
+  if (!user) return;
+  const now = Date.now();
+  if (now - lastIdentityRefreshMs < IDENTITY_REFRESH_INTERVAL_MS) return;
+  lastIdentityRefreshMs = now;
+  void user.getIdToken(true).then(
+    () => console.info('[Identity] Token refreshed after an unverified turn'),
+    () => {},
+  );
 }
 
 /**
@@ -203,7 +239,10 @@ async function streamFromBackend(
   agentTools?: string[];
   responseTime?: string;
   degradedLayers?: string[];
+  identityIssue?: 'invalid' | 'unavailable';
+  routeReason?: 'requested' | 'auto' | 'fallback';
   error?: string;
+  errorCode?: string;
 }> {
   // SOHAM runs on IST: the clock travels with every request so the model can
   // answer time questions from it instead of guessing.
@@ -380,6 +419,8 @@ async function streamFromBackend(
                 degradedLayers: Array.isArray(event.degradedLayers) && event.degradedLayers.length
                   ? event.degradedLayers.filter(Boolean)
                   : undefined,
+                identityIssue: event.identityIssue,
+                routeReason: event.routeReason,
               };
               // A non-streaming reply reports its tools instead of a `play`
               // event: scan toolsUsed[] for the video tool and mount the same
@@ -416,7 +457,15 @@ async function streamFromBackend(
               }
               break;
             case 'error':
-              return {error: event.text ?? 'Unknown error', sources, news: news ?? undefined, ...meta};
+              return {
+                error: event.text ?? 'Unknown error',
+                // The code is what makes a failed turn diagnosable later: the
+                // sentence alone cannot tell a rate limit from a provider outage.
+                errorCode: event.code,
+                sources,
+                news: news ?? undefined,
+                ...meta,
+              };
           }
         } catch {
           // malformed chunk — skip
@@ -734,6 +783,7 @@ export function ChatPanel({
             sources: result.sources?.length ? result.sources : undefined,
             news: result.news?.items.length ? result.news : undefined,
             failed: true,
+            errorCode: result.errorCode,
           });
           finalizeMessage(chat.id, placeholderId);
           return;
@@ -785,13 +835,25 @@ export function ChatPanel({
         // Telemetry and citations for this turn. Only written when present so
         // an older backend (no `sources` / `agentTools`) leaves no empty keys
         // on the message.
+        /*
+         * An unverified sign-in is not a dead end any more, but it still has to
+         * be *known*: this turn used only what is on the device, the reason is
+         * worth keeping for the next person who reads the transcript, and the
+         * token behind it is worth refreshing once before the next turn.
+         */
+        const identityDegraded = Boolean(result.degradedLayers?.includes('identity'));
+
         const metaPatch = {
           sources: result.sources?.length ? result.sources : undefined,
           news: result.news?.items.length ? result.news : undefined,
           agentTools: result.agentTools?.length ? result.agentTools : undefined,
           responseTime: result.responseTime,
           degradedLayers: result.degradedLayers?.length ? result.degradedLayers : undefined,
+          identityIssue: identityDegraded ? result.identityIssue : undefined,
+          routeReason: result.routeReason,
         };
+
+        if (identityDegraded) refreshIdentityAfterDegradedTurn(user);
 
         // Image generation result
         if (result.imageUrl) {
@@ -832,6 +894,7 @@ export function ChatPanel({
           content: emptyPatch ? emptyPatch.content : finalContent,
           modelUsed: result.modelUsed,
           autoRouted: result.autoRouted,
+          routeReason: result.routeReason,
           widgetIntent: emptyPatch ? undefined : storedIntent,
           ...clockPatch,
           ...(emptyPatch
@@ -864,7 +927,19 @@ export function ChatPanel({
          * `memoryEnabled === false` means the user switched memory off; nothing
          * is extracted at all in that case.
          */
-        if (!user?.uid && finalContent && settingsRef.current.memoryEnabled !== false) {
+        /*
+         * A signed-in user whose token could not be verified is the case that
+         * used to fall between the two paths and learn nothing at all: the
+         * account route needs a verified uid (it fails closed on `/memory`), and
+         * the device route was gated on `!user.uid`, which is false for them.
+         * The reply landed, memory stayed empty, and nothing said so.
+         *
+         * The device route is the right one while identity is degraded: it
+         * stores nothing server-side, and it is the only copy this browser can
+         * keep for a turn the server could not attribute.
+         */
+        const useDeviceMemoryPath = !user?.uid || identityDegraded;
+        if (useDeviceMemoryPath && finalContent && settingsRef.current.memoryEnabled !== false) {
           void (async () => {
             try {
               const {buildMemoryPayload: buildPayload, syncFinishedTurn} = await import(
@@ -907,7 +982,7 @@ export function ChatPanel({
           })();
         }
 
-        if (user.uid && finalContent) {
+        if (user.uid && !identityDegraded && finalContent) {
           const {sohamFetch: memoryFetch} = await import('@/lib/soham-fetch');
           const {buildMemoryExtractPayload, readExtractedMemories} = await import(
             '@/lib/memory-extract-client'
@@ -994,6 +1069,12 @@ export function ChatPanel({
           updateMessage(chat.id, placeholderId, {
             content: userMessageFor(err),
             failed: true,
+            // Where a code exists it is kept: the sentence is for the person,
+            // the code is for whoever reads the transcript later.
+            errorCode:
+              err && typeof err === 'object' && 'code' in err
+                ? String((err as {code: unknown}).code)
+                : 'REQUEST_FAILED',
           });
           finalizeMessage(chat.id, placeholderId);
         }

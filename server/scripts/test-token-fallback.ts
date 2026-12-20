@@ -155,6 +155,17 @@ async function run(): Promise<void> {
   assert.deepEqual(attemptedModels, ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']);
   assert.equal(step1.value.modelUsed, 'groq-qwen3.8-27b');
   assert.equal(step1.value.fallbackTriggered, true);
+  /*
+   * ...and it says *why*, which `fallbackTriggered` alone could not.
+   *
+   * A transcript showed four models answering one conversation with the
+   * "auto-routed" badge appearing only on the turn where a provider had failed —
+   * the flag meant "a fallback happened" and was shipped as "the router chose".
+   * `routeReason` separates the three cases, and a fallback must never be
+   * reported as plain auto-routing.
+   */
+  assert.equal(step1.value.routeReason, 'fallback', 'a model that errored puts this on the fallback path');
+  assert.equal(step1.value.failedAttempts, 1, 'one attempt errored before this one answered');
 
   // Subsequent call within the cooldown skips 20B immediately and hits Qwen directly!
   attemptedModels.length = 0;
@@ -209,6 +220,8 @@ async function run(): Promise<void> {
   }
   assert.equal(out3, 'Hello from Flash-Lite!');
   assert.equal(step3.value.modelUsed, 'gemini-3.5-flash-lite');
+  // A pinned model that errored is also a fallback, even in manual mode.
+  assert.equal(step3.value.routeReason, 'fallback');
   assert.ok(googleUrls.some(u => u.includes('gemini-3.6-flash')), 'gemini-3.6-flash should be attempted first');
   assert.ok(googleUrls.some(u => u.includes('gemini-3.5-flash-lite')), 'gemini-3.5-flash-lite should follow immediately');
 

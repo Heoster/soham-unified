@@ -991,6 +991,7 @@ function ChatMessageView({
                   responseTime={message.responseTime}
                   agentTools={message.agentTools}
                   degradedLayers={message.degradedLayers}
+                  routeReason={message.routeReason}
                 />
               </div>
             )}

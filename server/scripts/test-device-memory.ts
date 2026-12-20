@@ -37,6 +37,7 @@ import {
   recallDeviceMemoriesHandler,
 } from '../routes/memory/device-memory';
 import { buildSohamPromptContext } from '../core/orchestrator';
+import { repairTurnOrder } from '../memory/agent-memory';
 
 const env = { ...process.env };
 
@@ -129,6 +130,19 @@ async function main(): Promise<void> {
     assert.ok(block && block.includes('Prefers short answers'));
     assert.equal(buildDeviceMemoryBlock([]), null, 'no memories → no block at all');
 
+    /*
+     * The block is the model's whole world for this person. Two transcripts had
+     * it describing interests nobody had mentioned and "our earlier
+     * conversations" that never happened, so the framing now says out loud that
+     * the list is complete and that guessing is not allowed.
+     */
+    const oneFact = buildDeviceMemoryBlock([{ content: 'Likes the song Sapphire', category: 'preference' }]);
+    assert.ok(oneFact, 'one fact still produces a block');
+    assert.match(oneFact!, /whole of what you know/i, 'the list is stated to be complete');
+    assert.match(oneFact!, /Do not extend it by inference/i, 'invention is forbidden');
+    assert.match(oneFact!, /previous conversations/i, 'claims about past conversations are named and refused');
+    assert.match(oneFact!, /do not have it stored yet/i, 'an absent fact has an honest answer');
+
     const history = sanitizeClientHistory([
       { role: 'user', content: 'my name is Aarav' },
       { role: 'assistant', content: 'Noted, Aarav.' },
@@ -139,17 +153,72 @@ async function main(): Promise<void> {
     assert.equal(buildClientHistoryBlock([]), null);
 
     /*
-     * The gate that keeps one person's conversation out of another's answer:
-     * a verified owner always reads storage, never the browser's copy.
+     * The gate that decides whose conversation may reach the model.
+     *
+     * Two rules: a stored record wins outright, and otherwise the browser's
+     * copy is the only copy there is — including for a sign-in we could not
+     * verify. That last case used to be refused, and the transcripts show the
+     * cost: a whole session written with no conversation at all, so "what is my
+     * name" came back "I don't have that information" minutes after the person
+     * had said it.
      */
     assert.equal(shouldUseClientHistory(undefined, 0), true, 'anonymous + no stored history → browser copy');
     assert.equal(shouldUseClientHistory(undefined, 3), false, 'stored history wins');
-    assert.equal(shouldUseClientHistory('user-b', 0), false, 'a verified user never borrows the browser copy');
+    assert.equal(
+      shouldUseClientHistory('user-b', 0),
+      false,
+      'a verified user with no stored history still never borrows the browser copy',
+    );
     assert.equal(
       shouldUseClientHistory(undefined, 0, true),
-      false,
-      'a token we could not verify buys no conversation context',
+      true,
+      'a token we could not verify is served from the browser copy — it is the only one there is',
     );
+    assert.equal(
+      shouldUseClientHistory('user-b', 0, true),
+      true,
+      'degraded identity with a claimed uid: same answer, no account record to read',
+    );
+    assert.equal(
+      shouldUseClientHistory('user-b', 3, true),
+      false,
+      'storage that does exist still wins, degraded or not',
+    );
+  }
+
+  /* ── 4b. Stored history: a turn is never handed over backwards ────────── */
+
+  {
+    /*
+     * Both rows of a turn were inserted in one statement, so the database gave
+     * them the same `created_at` — and a tie has no order. Read back, the model
+     * could be handed an answer before the question it answers.
+     */
+    const tied = [
+      { role: 'assistant', created_at: '2026-12-20T09:20:18.400Z' },
+      { role: 'user', created_at: '2026-12-20T09:20:18.400Z' },
+    ];
+    assert.deepEqual(
+      repairTurnOrder(tied).map(row => row.role),
+      ['user', 'assistant'],
+      'a same-instant pair is put back in the order it happened',
+    );
+
+    // Staggered rows (what the writer produces now) are left untouched.
+    const staggered = [
+      { role: 'user', created_at: '2026-12-20T09:20:18.400Z' },
+      { role: 'assistant', created_at: '2026-12-20T09:20:18.401Z' },
+    ];
+    assert.deepEqual(repairTurnOrder(staggered).map(row => row.role), ['user', 'assistant']);
+
+    // A real order is never "fixed" into a different one.
+    const genuine = [
+      { role: 'user', created_at: '2026-12-20T09:20:01.000Z' },
+      { role: 'assistant', created_at: '2026-12-20T09:20:02.000Z' },
+      { role: 'user', created_at: '2026-12-20T09:21:00.000Z' },
+      { role: 'assistant', created_at: '2026-12-20T09:21:01.000Z' },
+    ];
+    assert.deepEqual(repairTurnOrder(genuine), genuine, 'distinct timestamps keep their order');
   }
 
   /* ── 5. Session scratchpad: isolation is the point ────────────────────── */

@@ -19,7 +19,8 @@
  * It is not rendered here at all — not hidden with CSS, simply absent.
  */
 
-import {useState} from 'react';
+// classic JSX transform in the test runner needs React in scope
+import React, {useState} from 'react';
 import {AlertTriangle, Puzzle, X} from 'lucide-react';
 import {cn} from '@/lib/utils';
 
@@ -28,6 +29,8 @@ interface MessageMetaProps {
   responseTime?: string;
   agentTools?: string[];
   degradedLayers?: string[];
+  /** Why this model answered: 'requested' | 'auto' | 'fallback'. */
+  routeReason?: 'requested' | 'auto' | 'fallback';
   className?: string;
 }
 
@@ -54,6 +57,7 @@ export function MessageMeta({
   responseTime,
   agentTools,
   degradedLayers,
+  routeReason,
   className,
 }: MessageMetaProps) {
   const [dismissed, setDismissed] = useState(false);
@@ -73,8 +77,15 @@ export function MessageMeta({
    */
   const identityDegraded = degraded.includes('identity');
   const documentsFailed = degraded.includes('documents');
+  /*
+   * The wording changed with the behaviour. This strip used to promise that
+   * "your saved memory and history" had been skipped — but the device's memory
+   * and the browser's own conversation are read on a degraded turn (that is the
+   * whole point of the fix), and what is genuinely missing is the *account's*
+   * stored copy, which only a verified sign-in can unlock.
+   */
   const degradedCopy = identityDegraded
-    ? "Your sign-in couldn't be verified just now, so this answer skipped your saved memory and history. Signing in again restores them."
+    ? "Your sign-in couldn't be verified just now, so this answer used only what is saved on this device. Your account's saved memory was not read."
     : documentsFailed
       ? 'Your documents could not be searched this time — this answer does not use them.'
       : 'Some live data was unavailable — this answer may come from model knowledge.';
@@ -114,7 +125,24 @@ export function MessageMeta({
               {tools.join(' + ')}
             </span>
           )}
-          {modelUsed && <span className="truncate">{modelUsed}</span>}
+          {modelUsed && (
+            <span className="inline-flex items-center gap-1">
+              <span className="truncate">{modelUsed}</span>
+              {/*
+                * A fallback is worth one word: it explains a slow reply and a
+                * change of voice. `auto` stays silent — the router picking a
+                * model is the normal case, not news.
+                */}
+              {routeReason === 'fallback' && (
+                <span
+                  className="rounded-[10px] border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300"
+                  title="The first-choice model did not answer, so a backup model wrote this reply."
+                >
+                  backup model
+                </span>
+              )}
+            </span>
+          )}
           {modelUsed && latency && <span aria-hidden="true">·</span>}
           {latency && <span className="tabular-nums">{latency}</span>}
         </div>

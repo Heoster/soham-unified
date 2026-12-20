@@ -66,6 +66,12 @@ export interface DBMessage {
   responseTime?: unknown;
   /** Data layers that failed, so the amber strip still shows on reload. */
   degradedLayers?: unknown;
+  /** Why a sign-in could not be checked: 'invalid' | 'unavailable'. */
+  identityIssue?: unknown;
+  /** Why this model answered: 'requested' | 'auto' | 'fallback'. */
+  routeReason?: unknown;
+  /** Machine code behind a failed reply. */
+  errorCode?: unknown;
   /** The reply failed; Retry stays available after a reload. */
   failed?: unknown;
 }
