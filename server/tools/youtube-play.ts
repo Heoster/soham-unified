@@ -9,7 +9,7 @@
  *        https://www.youtube.com/results?search_query=<encoded>
  *   2. Fetch that search page through a reader/scraper proxy:
  *        PRIMARY   → Jina Reader   https://r.jina.ai/http://www.youtube.com/results?search_query=...
- *        FALLBACK  → Firecrawl     https://api.firecrawl.dev/v1/scrape
+ *        FALLBACK  → Firecrawl     https://api.firecrawl.dev/v2/scrape (v1 on 410)
  *   3. Parse the returned markdown for the first real video result
  *      (https://www.youtube.com/watch?v=<11-char id>). Playlists, channels,
  *      and "(channel)" links are skipped. Shorts are accepted only if no
@@ -29,6 +29,7 @@
  */
 
 import { logger } from '../utils/logger';
+import { firecrawlMarkdown } from './firecrawl';
 import { stripInjectedContext } from '../utils/clean-message';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -510,36 +511,20 @@ async function fetchJinaReaderMarkdown(url: string): Promise<string> {
 
 /** Fetch a URL through Firecrawl scrape and return markdown. Throws on failure. */
 async function fetchFirecrawlMarkdown(url: string): Promise<string> {
-  const key = process.env.FIRECRAWL_API_KEY?.trim();
-  if (!key) throw new Error('FIRECRAWL_API_KEY is not configured');
-
-  const response = await fetch('https://api.firecrawl.dev/v1/scrape', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${key}`,
-    },
-    body: JSON.stringify({
-      url,
-      formats: ['markdown'],
-      // The YouTube search page is a JS app shell, not an article — keep full content
-      onlyMainContent: false,
-      timeout: 12_000,
-    }),
-    signal: AbortSignal.timeout(FIRECRAWL_TIMEOUT_MS),
+  /*
+   * The endpoint version lives in one place now: on 2026-12-21 every call here
+   * answered `Firecrawl HTTP 410` because `/v1/scrape` had been retired, so the
+   * fallback reader was dead and every "play X" failed. `firecrawlMarkdown`
+   * negotiates v2 → v1 and remembers which one answered.
+   */
+  const markdown = await firecrawlMarkdown(url, {
+    // The YouTube search page is a JS app shell, not an article — keep full content
+    onlyMainContent: false,
+    timeoutMs: 12_000,
+    signalMs: FIRECRAWL_TIMEOUT_MS,
   });
-  if (!response.ok) {
-    throw new Error(`Firecrawl HTTP ${response.status}`);
-  }
-  const data = (await response.json()) as {
-    success?: boolean;
-    data?: { markdown?: string; content?: string };
-  };
-  const body = data.data?.markdown ?? data.data?.content ?? '';
-  if (!body || body.trim().length < 40) {
-    throw new Error('Firecrawl returned an empty page');
-  }
-  return body;
+  if (markdown.trim().length < 40) throw new Error('Firecrawl returned an empty page');
+  return markdown;
 }
 
 // ─── Main entry ───────────────────────────────────────────────────────────────

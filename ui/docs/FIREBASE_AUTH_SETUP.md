@@ -232,6 +232,14 @@ body and stored on each reply as `identityCode`:
 | `TOKEN_EXPIRED` | the ID token is older than an hour | the client refreshes automatically; a persistent one means the device clock is off |
 | `BAD_SIGNATURE` | the token was altered or signed elsewhere | treat as an attack |
 | `KEY_SET_UNAVAILABLE` | Google's keys could not be fetched | transient; cached keys are used for up to 24 h |
+| `PROVIDER_MISMATCH` | the token was minted by the **other** provider: the browser signs in with Firebase while the server verifies with Supabase (or the reverse) | set `USER_AUTH_PROVIDER` and the matching project/service variables, then redeploy |
+
+`PROVIDER_MISMATCH` exists because of a real log: `FIREBASE_PROJECT_ID` was set
+on the UI only, the backend fell back to Supabase, and every request reported
+`KEY_SET_UNAVAILABLE — Identity provider fetch failed: fetch failed` — which
+blames the network for a one-variable mistake. The server now reads the token's
+(unverified) issuer to name the authority that minted it; no request is made to
+an authority that cannot accept it.
 
 `GET /api/health` (with the service key) carries the same thing as an `identity`
 block, and an unauthenticated `/api/health` reports `identity: {provider, ready}`

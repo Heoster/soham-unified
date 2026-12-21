@@ -31,6 +31,7 @@ import * as os from 'os';
 import { getModelRegistry } from '../routing/model-registry';
 import { isValidBearer } from '../utils/auth';
 import { describeIdentityConfig } from '../middleware/user-identity';
+import { firecrawlScrape } from '../tools/firecrawl';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -212,16 +213,18 @@ async function probeTavily(): Promise<void> {
 }
 
 async function probeFirecrawl(): Promise<void> {
-  const key = process.env.FIRECRAWL_API_KEY;
-  if (!key) throw new Error('FIRECRAWL_API_KEY not set');
-  // Use the /v1/scrape endpoint with a minimal request
-  const res = await fetch('https://api.firecrawl.dev/v1/scrape', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ url: 'https://example.com', formats: ['markdown'], timeout: 3000 }),
-    signal: AbortSignal.timeout(6000),
+  /*
+   * Scrape a tiny page through the shared client, so this probe reports on the
+   * same endpoint the product actually uses — it used to pin `/v1/scrape`,
+   * which by 2026-12-21 answered 410 Gone, and a probe of a dead URL is a
+   * health check that lies.
+   */
+  const result = await firecrawlScrape('https://example.com', {
+    onlyMainContent: true,
+    timeoutMs: 3000,
+    signalMs: 6000,
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!result.ok) throw new Error(result.error ?? 'Firecrawl failed');
 }
 
 async function probeGNews(): Promise<void> {
