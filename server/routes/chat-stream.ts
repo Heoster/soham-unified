@@ -44,6 +44,11 @@ import { logger } from '../utils/logger';
 import { parseGroqToolOptions } from '../routing/groq-tool-options';
 import { stripInjectedContext } from '../utils/clean-message';
 import { TokenOutputSanitizer } from '../utils/sanitize-model-output';
+import {
+  buildPlayClarifyingAnswer,
+  buildPlayFailureAnswer,
+  enforcePlaybackHonesty,
+} from '../core/playback-answer';
 import { parseActionJson } from '../utils/action-json';
 
 // ── SSE helpers ───────────────────────────────────────────────────────────────
@@ -304,6 +309,52 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
       });
     }
 
+    /*
+     * A failed play never reaches a model.
+     *
+     * The instruction in the tool result ("say plainly that playback did not
+     * start, never write 'Playing …', never invent a title") was already as
+     * firm as prose gets, and an exported conversation shows two different
+     * models ignoring it in a row — inventing a song, claiming it was playing,
+     * and shipping a literal `YOUR_VIDEO_ID` link after an upstream 504. The
+     * honest answer needs no model: it is a template built from the query and
+     * the search URL, and the third turn of that same conversation shows it
+     * reads well. So build it here and skip generation entirely.
+     *
+     * Only when the play was the whole plan: a mixed plan (play + image, play
+     * + search) still needs its prose, and that case is audited after the
+     * stream instead.
+     */
+    if (playTool && !playTool.ok && agentContext.toolsUsed.length === 1) {
+      const answer = playTool.needsTitle
+        ? buildPlayClarifyingAnswer({ query: playTool.query })
+        : buildPlayFailureAnswer({ query: playTool.query, searchUrl: playTool.openUrl });
+
+      const shortCircuitLayers = req.identityDegraded
+        ? [...agentContext.degradedLayers, 'identity']
+        : agentContext.degradedLayers;
+
+      sseWrite(res, { type: 'token', text: answer });
+      sseWrite(res, {
+        type: 'done',
+        modelUsed: 'soham/play-video',
+        autoRouted: false,
+        agentTools: agentContext.agentTools,
+        responseTime: `${Date.now() - startTime}ms`,
+        ...(shortCircuitLayers.length > 0 && { degradedLayers: shortCircuitLayers }),
+        ...(req.identityDegraded && { identityIssue: req.identityDegraded }),
+        ...(req.identityCode && { identityCode: req.identityCode }),
+      });
+      sseEnd(res);
+
+      persistSohamMemory({ userId, userMessage, assistantMessage: answer })
+        .catch(err => logger.warn('[Stream] Memory persist failed', { error: err instanceof Error ? err.message : String(err) }));
+      logger.info('[Stream] Playback failed — answered deterministically', {
+        needsTitle: Boolean(playTool.needsTitle),
+      });
+      return;
+    }
+
     // A mixed plan (chart + other tools) lands here instead of the chart
     // short-circuit — emit the SVG through the same image event.
     const chartResult = agentContext.toolsUsed.find((t: any) => t?.chart);
@@ -528,6 +579,32 @@ export async function chatStreamHandler(req: Request, res: Response): Promise<vo
       fullText = completed.text;
       if (!clientGone && suffix) sseWrite(res, { type: 'token', text: suffix });
       logger.info('[Stream] Appended the chart table the answer omitted');
+    }
+
+    /*
+     * Audit the answer against what actually happened to the play.
+     *
+     * A single-tool failure was answered deterministically above and never got
+     * here. This is the mixed-plan case (play + image, play + search), where the
+     * model's prose is still needed — and where it has already been streamed to
+     * the browser, so it cannot be taken back. Logging it is the honest option,
+     * and it is the only way to learn that a model keeps slipping.
+     */
+    if (playTool) {
+      const verdict = enforcePlaybackHonesty({
+        text: fullText,
+        ok: Boolean(playTool.ok),
+        videoId: playTool.video?.videoId,
+        query: playTool.query ?? userMessage,
+        searchUrl: playTool.openUrl,
+        needsTitle: Boolean(playTool.needsTitle),
+      });
+      if (verdict.rewritten) {
+        logger.warn('[Stream] Answer misreported playback in a mixed plan', {
+          reasons: verdict.reasons,
+          toolCount: agentContext.toolsUsed.length,
+        });
+      }
     }
 
     if (clientGone) { sseEnd(res); return; }

@@ -53,6 +53,40 @@ Timing matters: emit `play` as soon as the search resolves, not at the end of
 the stream. The card mounts on the event — that is what makes a 3–15 s Jina
 fetch feel fast instead of dead.
 
+## 1b. What the chat is allowed to say when playback fails
+
+A `play` event with `ok: false` is a fact, and the prose around it used to be
+left to a model told "never write *Playing …*, never invent a title". An
+exported conversation shows two models ignoring that in a row, after the wiki
+lookup failed:
+
+```
+**Playing your favorite song**
+🎵 **Title:** *Sapphire*
+🎤 **Artist:** (the song you identified as your favorite)
+[Play "Sapphire" on YouTube](https://www.youtube.com/watch?v=YOUR_VIDEO_ID)
+```
+
+A title nobody gave, a playback that never happened, and a literal placeholder
+shipped as a link. Since a firm instruction is not enforcement, the failure path
+no longer reaches a model at all:
+
+- `server/core/playback-answer.ts` builds the answer for a failed play (and for
+  the "which song?" case), and `enforcePlaybackHonesty()` audits any answer that
+  did come from one. It is pure and covered by
+  `npm run test:playback` in CI.
+- `chat-stream.ts` answers a failed single-tool play deterministically — same
+  wording the honest turns produced on their own, no model, no latency, no way
+  to fabricate.
+- A query that is a *reference* rather than a title ("my fav song", "meri
+  favourite song", "that song you mentioned") is not searched at all: there is
+  nothing to search for, so the reply asks for the name. `isUntitledReference()`
+  keeps "coldplay", "lofi", "kesariya" and full URLs working.
+
+Mixed plans (play + image, play + search) still need the model's prose; those are
+audited after the stream and a violation is logged with the reason, because a
+streamed token cannot be retracted.
+
 ## 2. `POST /api/ai/play-video` (required for retry)
 
 New endpoint, called by the Next.js proxy `src/app/api/ai/play-video/route.ts`.
