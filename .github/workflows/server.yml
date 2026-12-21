@@ -98,6 +98,11 @@ jobs:
       - name: Run playback-honesty checks
         run: npm run test:playback
 
+      # `/v1/scrape` answered 410 in production and silently disabled the
+      # fallback page reader. The negotiation is now one client with one test.
+      - name: Run Firecrawl version-negotiation checks (mocked)
+        run: npm run test:firecrawl
+
       - name: Run Pinecone and RAG checks (mocked)
         run: npm run test:pinecone
 

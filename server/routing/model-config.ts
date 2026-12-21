@@ -202,7 +202,26 @@ export function createUserFriendlyError(error: unknown, provider?: ProviderType,
   let userMessage = 'An unexpected error occurred. Please try again.';
   let retryable = true;
 
-  if (status === 401 || status === 403 || /api key not configured|authentication failed|unauthorized|invalid api key/.test(message)) {
+  /*
+   * A 403 is not always "bad key". Google answers
+   * `403 PERMISSION_DENIED — Permission denied on the service` with
+   * `service: generativelanguage.googleapis.com` when the key is perfectly valid
+   * but its project may not use the API — the Render log of 2026-12-21 shows
+   * exactly that, followed by every Gemini model being cooled down for the rest
+   * of the day. "Check the configured API credentials" sends the operator to
+   * rotate a key that works; name the actual fix instead.
+   */
+  const googleServiceDenied =
+    /permission_denied|permission denied on the service|service_disabled|api has not been used|access_denied/.test(message) &&
+    /generativelanguage|googleapis/.test(message);
+
+  if (googleServiceDenied) {
+    code = 'AUTH_ERROR';
+    userMessage =
+      'Google rejected this key for generativelanguage.googleapis.com — enable the Generative Language API in the key\'s project, ' +
+      'or remove the API restrictions on the key. The key itself is valid.';
+    retryable = false;
+  } else if (status === 401 || status === 403 || /api key not configured|authentication failed|unauthorized|invalid api key/.test(message)) {
     code = 'AUTH_ERROR';
     userMessage = `Authentication failed for ${provider ?? 'AI provider'}. Check the configured API credentials.`;
     retryable = false;

@@ -184,6 +184,67 @@ async function main(): Promise<void> {
   }
   console.log('✓ a misconfigured verifier reports the configuration, not the token');
 
+  /* ── 3b. The wrong provider names itself ────────────────────────────────── */
+
+  {
+    /*
+     * The Render log of 2026-12-21, as a test: `FIREBASE_PROJECT_ID` was never
+     * set on the backend, so `resolveProvider()` fell back to Supabase and every
+     * request logged
+     *
+     *   KEY_SET_UNAVAILABLE — Identity provider fetch failed: fetch failed
+     *
+     * while the browser was signing in with Firebase. The token's own (unverified)
+     * issuer says which authority minted it, so the failure can name the fix
+     * instead of blaming the network.
+     */
+    delete process.env.FIREBASE_PROJECT_ID;
+    process.env.USER_AUTH_PROVIDER = 'supabase';
+    process.env.SUPABASE_URL = 'https://abcdefghijklmnop.supabase.co';
+    process.env.SUPABASE_ANON_KEY = 'anon-key';
+    __resetIdentityCacheForTests();
+
+    let fetches = 0;
+    const countingFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: RequestInfo | URL) => {
+      fetches += 1;
+      return countingFetch(url);
+    }) as typeof fetch;
+
+    try {
+      const firebaseToken = mint(signingKey);
+      const code = await codeOf(() => verifyUserToken(firebaseToken));
+      assert.equal(code, 'PROVIDER_MISMATCH', 'a Firebase token at a Supabase verifier is a provider mismatch');
+      assert.equal(fetches, 0, 'no request is made to an authority that cannot possibly accept the token');
+
+      const message = await verifyUserToken(firebaseToken).then(() => '', (error: Error) => error.message);
+      assert.match(message, new RegExp(PROJECT), 'the message names the Firebase project to configure');
+      assert.match(message, /USER_AUTH_PROVIDER=firebase/, 'and the variable to change');
+      assert.match(message, /FIREBASE_PROJECT_ID=/, 'and the other variable');
+    } finally {
+      globalThis.fetch = countingFetch;
+    }
+
+    // The reverse: a Supabase token at a Firebase verifier.
+    process.env.FIREBASE_PROJECT_ID = PROJECT;
+    process.env.USER_AUTH_PROVIDER = 'firebase';
+    __resetIdentityCacheForTests();
+    const supabaseToken = mint(signingKey, {
+      iss: 'https://abcdefghijklmnop.supabase.co/auth/v1',
+      aud: 'authenticated',
+    });
+    assert.equal(
+      await codeOf(() => verifyUserToken(supabaseToken)),
+      'PROVIDER_MISMATCH',
+      'a Supabase token at a Firebase verifier is a provider mismatch, not a bad audience',
+    );
+
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_ANON_KEY;
+    __resetIdentityCacheForTests();
+  }
+  console.log('✓ the wrong provider is named as such, without a doomed fetch');
+
   /* ── 4. Over HTTP: X reaches X, and only X ──────────────────────────────── */
 
   {

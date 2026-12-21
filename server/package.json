@@ -15,6 +15,7 @@
     "test:agent": "node -r ts-node/register/transpile-only scripts/test-agent.ts",
     "test:youtube": "node -r ts-node/register/transpile-only scripts/test-youtube-play.ts",
     "test:playback": "node -r ts-node/register/transpile-only scripts/test-playback-answer.ts",
+    "test:firecrawl": "node -r ts-node/register/transpile-only scripts/test-firecrawl.ts",
     "test:cloudflare": "node -r ts-node/register/transpile-only scripts/test-cloudflare-ai.ts",
     "test:auto-router": "node -r ts-node/register/transpile-only scripts/test-auto-router.ts",
     "lint": "eslint . --ext .ts",

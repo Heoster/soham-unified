@@ -169,7 +169,14 @@ export type IdentityErrorCode =
   /** Provider says the token is not a user session (a service role, a robot). */
   | 'NOT_A_USER_TOKEN'
   /** The server's own identity configuration cannot verify anything. */
-  | 'PROVIDER_MISCONFIGURED';
+  | 'PROVIDER_MISCONFIGURED'
+  /**
+   * The token was minted by the *other* provider: this server verifies Supabase
+   * while the browser signs in with Firebase (or the reverse). Distinct from
+   * `PROJECT_MISMATCH`, which means the right provider and the wrong project —
+   * and from `KEY_SET_UNAVAILABLE`, which blames the network for it.
+   */
+  | 'PROVIDER_MISMATCH';
 
 export class IdentityTokenError extends Error {
   readonly code: IdentityErrorCode;
@@ -295,10 +302,62 @@ export function logIdentityConfig(): void {
     });
     return;
   }
+  /*
+   * `provider` alone is not enough: a server pointed at Supabase while the UI
+   * signs in with Firebase logs "ready" here and fails every request with
+   * `KEY_SET_UNAVAILABLE`, because the authority is reachable-but-wrong. The
+   * host makes the wrong one visible at a glance.
+   */
+  const supabaseHost = (() => {
+    try {
+      return process.env.SUPABASE_URL ? new URL(process.env.SUPABASE_URL).host : null;
+    } catch {
+      return 'invalid SUPABASE_URL';
+    }
+  })();
   logger.info('Identity verification ready', {
     provider: description.provider,
     project: description.project ?? null,
+    authority: description.provider === 'firebase'
+      ? 'securetoken.google.com/' + (description.project ?? '(no project set)')
+      : supabaseHost,
   });
+}
+
+/**
+ * The issuer and audience a token *claims*, without verifying it.
+ *
+ * Only ever used to improve an error message: if the browser signs in with
+ * Firebase while this server is configured for Supabase (or the reverse), the
+ * verification fails for a reason nothing to do with the token, and the operator
+ * gets `KEY_SET_UNAVAILABLE — fetch failed` instead of the one line that names
+ * the fix. Reading an unverified claim cannot authenticate anyone; `verifyUserToken`
+ * still checks the signature before it returns a uid.
+ */
+function peekTokenClaims(token: string): { iss?: string; aud?: string } | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString()) as Record<string, unknown>;
+    return {
+      iss: typeof claims.iss === 'string' ? claims.iss : undefined,
+      aud: typeof claims.aud === 'string' ? claims.aud : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The Firebase project a token was minted for, from its (unverified) issuer. */
+function firebaseProjectOf(token: string): string | null {
+  const iss = peekTokenClaims(token)?.iss ?? '';
+  return iss.match(/^https:\/\/securetoken\.google\.com\/([^/]+)$/)?.[1] ?? null;
+}
+
+/** The Supabase project ref a token was minted for, from its issuer. */
+function supabaseRefOf(token: string): string | null {
+  const iss = peekTokenClaims(token)?.iss ?? '';
+  return iss.match(/^https:\/\/([a-z0-9-]+)\.supabase\.co\/auth\/v1$/)?.[1] ?? null;
 }
 
 /**
@@ -363,6 +422,21 @@ export async function verifyUserToken(token: string): Promise<string> {
     }
     const now = Date.now() / 1000;
     /*
+     * A token minted by Supabase is not a Firebase token whose audience happens
+     * to be wrong — the server is pointed at the wrong authority. Say that,
+     * because `PROJECT_MISMATCH` on `aud: authenticated` reads like a client bug
+     * and sends everyone looking in the wrong place.
+     */
+    const foreignSupabase = supabaseRefOf(token);
+    if (foreignSupabase) {
+      const error = new IdentityUnavailableError(
+        `This server verifies Firebase tokens, but the browser sent a Supabase token (project ${foreignSupabase}). ` +
+        'Set USER_AUTH_PROVIDER=supabase with SUPABASE_URL/SUPABASE_ANON_KEY, or move the UI to Firebase.',
+      );
+      error.code = 'PROVIDER_MISMATCH';
+      throw error;
+    }
+    /*
      * Project first: it is the mismatch that produces every other symptom, and
      * it is the one an operator can act on in ten seconds.
      */
@@ -389,6 +463,27 @@ export async function verifyUserToken(token: string): Promise<string> {
       throw new IdentityTokenError('MALFORMED_TOKEN', 'Token subject is missing or too long');
     }
     return claims.sub;
+  }
+
+  /*
+   * The observed production failure, in one line: the operator set
+   * FIREBASE_PROJECT_ID in the UI's dashboard only, `resolveProvider()` fell
+   * back to Supabase, and every request logged
+   * `KEY_SET_UNAVAILABLE — Identity provider fetch failed: fetch failed`
+   * while the browser was signing in with Firebase. That message blames the
+   * network and hid the real cause for days.
+   *
+   * The token says which authority minted it. Reading the (unverified) issuer
+   * cannot authenticate anyone; it only lets this failure name itself.
+   */
+  const firebaseProject = firebaseProjectOf(token);
+  if (firebaseProject) {
+    const error = new IdentityUnavailableError(
+      `This server verifies Supabase tokens, but the browser signs in with Firebase project ${firebaseProject}. ` +
+      `Set USER_AUTH_PROVIDER=firebase and FIREBASE_PROJECT_ID=${firebaseProject} on the backend, then redeploy.`,
+    );
+    error.code = 'PROVIDER_MISMATCH';
+    throw error;
   }
 
   const url = process.env.SUPABASE_URL;
@@ -480,7 +575,7 @@ export function userIdentityMiddleware(verifier = verifyUserToken) {
         req.identityCode = code;
         logger.warn('Identity not verified — serving the request anonymously', {
           path: req.originalUrl, requestId: req.requestId, code, reason,
-          ...(code === 'PROJECT_MISMATCH' || code === 'PROVIDER_MISCONFIGURED'
+          ...(code === 'PROJECT_MISMATCH' || code === 'PROVIDER_MISCONFIGURED' || code === 'PROVIDER_MISMATCH'
             ? { identity: describeIdentityConfig() }
             : {}),
         });

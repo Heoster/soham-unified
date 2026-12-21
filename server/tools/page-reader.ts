@@ -9,6 +9,8 @@
  * the limits (JINA_API_KEY). Firecrawl needs FIRECRAWL_API_KEY.
  */
 
+import { firecrawlScrape } from './firecrawl';
+
 const JINA_ACCEPT_TEXT = 'text/plain';
 
 function capText(text: string, maxChars: number): string {
@@ -31,19 +33,16 @@ export async function readWithJina(url: string): Promise<string> {
   return text.trim();
 }
 
-/** Firecrawl scrape — https://api.firecrawl.dev/v1/scrape */
+/**
+ * Firecrawl scrape.
+ *
+ * The API version is negotiated in `tools/firecrawl.ts` — this used to hard-code
+ * `/v1/scrape`, which answered 410 Gone in production and silently disabled the
+ * fallback reader.
+ */
 export async function readWithFirecrawl(url: string): Promise<string> {
-  const key = process.env.FIRECRAWL_API_KEY;
-  if (!key) return '';
-  const res = await fetch('https://api.firecrawl.dev/v1/scrape', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ url, formats: ['markdown'], onlyMainContent: true, timeout: 8000 }),
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok) return '';
-  const data = await res.json() as any;
-  return String(data?.data?.markdown ?? data?.data?.content ?? '').trim();
+  const result = await firecrawlScrape(url, { onlyMainContent: true, timeoutMs: 8000, signalMs: 9000 });
+  return result.markdown;
 }
 
 /**
