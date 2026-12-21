@@ -92,6 +92,12 @@ jobs:
       - name: Run YouTube playback checks
         run: npm run test:youtube
 
+      # A failed lookup must never become a fabricated song, a phantom "playing",
+      # or a watch link. Fixtures are the four turns of the exported conversation
+      # that shipped `watch?v=YOUR_VIDEO_ID` to a user.
+      - name: Run playback-honesty checks
+        run: npm run test:playback
+
       - name: Run Pinecone and RAG checks (mocked)
         run: npm run test:pinecone
 

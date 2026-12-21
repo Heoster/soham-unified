@@ -3,6 +3,7 @@ import { weatherSearch, sportsSearch } from './live-data';
 import { resolveDataFollowup } from '../utils/followup-context';
 import { formatResultsForAI, searchDuckDuckGo } from './duckduckgo';
 import { extractPlayQuery, normalizePlayRequest, resolveReferencedQuery, type ConversationTurnLike } from './youtube-play';
+import { isUntitledReference } from '../core/playback-answer';
 export type { ConversationTurnLike };
 import { stripInjectedContext } from '../utils/clean-message';
 
@@ -44,6 +45,12 @@ export interface SohamToolResult {
   embedUrl?: string;
   /** Structured video payload for a custom player */
   video?: { videoId: string; title: string; channel?: string; thumbnailUrl?: string };
+  /**
+   * The request named a song by reference ("my fav song") and nothing in the
+   * conversation says which song that is. There is no query to search for, so
+   * the honest answer is a question — never a guess.
+   */
+  needsTitle?: boolean;
   /** Deterministic SVG chart payload (chart tool / chart short-circuit) */
   chart?: { title: string; tableMarkdown: string; imageDataUri: string; note?: string };
 }
@@ -565,6 +572,27 @@ async function playVideoTool(query: string, history: ConversationTurnLike[] = []
       openUrl: watchUrl,
       embedUrl,
       video: { videoId: id, title, channel, thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` },
+    };
+  }
+
+  /*
+   * "Play my fav song" is not a query, it is a pointer to something the user
+   * knows and we do not. Searching YouTube for those four words returns noise,
+   * and a model handed that noise invents a title — which is exactly what
+   * happened in the exported conversation ("Sapphire", from nothing). Ask
+   * instead; it costs one turn and never lies.
+   */
+  if (isUntitledReference(asked || resolution.query)) {
+    return {
+      tool: 'play_video',
+      query: asked || resolution.query,
+      ok: false,
+      needsTitle: true,
+      output:
+        `The user asked to play "${asked || resolution.query}", which is a reference, not a title. ` +
+        'Nothing in this conversation says which song they mean, and no search was made. ' +
+        'Ask them for the song name (or a link) — do not guess, do not name a song, ' +
+        'and do not say playback started.',
     };
   }
 
