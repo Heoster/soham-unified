@@ -23,12 +23,16 @@ on:
     paths:
       - 'ui/**'
       - 'ui/package-lock.json'
+      # The proxy's access policy is asserted against this file on both sides.
+      - 'shared/**'
       - '.github/workflows/ui.yml'
   pull_request:
     branches: [main]
     paths:
       - 'ui/**'
       - 'ui/package-lock.json'
+      # The proxy's access policy is asserted against this file on both sides.
+      - 'shared/**'
       - '.github/workflows/ui.yml'
   workflow_dispatch:
 

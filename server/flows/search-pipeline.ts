@@ -39,6 +39,15 @@ export interface SearchPipelineInput {
   preferredModel?: string;
   maxResults?: number;
   includeStepTrace?: boolean; // return step-by-step trace in response
+  /**
+   * Return ranked sources without the AI synthesis step.
+   *
+   * For machine callers that write their own answer — the research workflow
+   * service does exactly that, and a second, uncitable summary of the same results
+   * would cost a model call and add nothing. `answer` comes back empty and
+   * `sourcesOnly` is true, so a caller cannot mistake it for a synthesis failure.
+   */
+  sourcesOnly?: boolean;
 }
 
 export interface SearchPipelineOutput {
@@ -55,6 +64,8 @@ export interface SearchPipelineOutput {
   modelUsed?: string;
   searchTimeMs: number;
   totalSources: number;
+  /** True when the caller asked for sources without synthesis. */
+  sourcesOnly?: boolean;
   // Step trace (only when includeStepTrace: true)
   stepTrace?: {
     step1_queryAnalysis: object;
@@ -133,7 +144,7 @@ function buildCitationBlock(results: SearchResult[]): string {
 
 export async function runFullSearchPipeline(input: SearchPipelineInput): Promise<SearchPipelineOutput> {
   const pipelineStart = Date.now();
-  const { query, preferredModel, maxResults = 8, includeStepTrace = false } = input;
+  const { query, preferredModel, maxResults = 8, includeStepTrace = false, sourcesOnly = false } = input;
 
   console.log(`\n[SearchPipeline] ═══ Starting search: "${query}" ═══`);
 
@@ -145,7 +156,44 @@ export async function runFullSearchPipeline(input: SearchPipelineInput): Promise
   console.log(`[SearchPipeline] Query type: ${searchResult.queryType}`);
   console.log(`[SearchPipeline] Sources used: ${searchResult.sourcesUsed.join(', ')}`);
 
-  // ── Step 5: AI Synthesis ──────────────────────────────────────────────────
+  /*
+   * ── Step 5: AI Synthesis ────────────────────────────────────────────────
+   *
+   * Skipped entirely for `sourcesOnly`. Honest logging matters here: a run that
+   * skips synthesis and a run whose synthesis failed look identical in the output
+   * otherwise, and only one of them is a problem.
+   */
+  if (sourcesOnly) {
+    console.log('[SearchPipeline] Step 5 — skipped (sourcesOnly)');
+    return {
+      answer: '',
+      sources: topResults.map((r, i) => ({
+        index: i + 1,
+        title: r.title,
+        url: r.url,
+        snippet: r.snippet,
+        source: r.source,
+        publishedAt: r.publishedAt,
+      })),
+      queryType: searchResult.queryType,
+      searchTimeMs: Date.now() - pipelineStart,
+      totalSources: topResults.length,
+      sourcesOnly: true,
+      ...(includeStepTrace
+        ? {
+            stepTrace: {
+              step1_queryAnalysis: searchResult.steps.queryAnalysis,
+              step2_sourcesSelected: searchResult.steps.sourcesSelected,
+              step3_rawResults: searchResult.steps.rawResultCount,
+              step4_mergedResults: searchResult.steps.mergedResultCount,
+              step5_aiSynthesis: '(skipped: sourcesOnly)',
+              step6_citationsAdded: 0,
+            },
+          }
+        : {}),
+    };
+  }
+
   console.log(`[SearchPipeline] Step 5 — AI synthesis starting...`);
   const synthesisPrompt = buildSynthesisPrompt(query, topResults, searchResult.abstract);
 

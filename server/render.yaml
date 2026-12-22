@@ -82,6 +82,21 @@ services:
         sync: false
       - key: ALPHA_VANTAGE_API_KEY
         sync: false
+      # ── Research workflow service (optional) ──────────────────────────────
+      # Deep research runs on the separate workflow service in `workflows/`.
+      # Leave these unset to keep the feature off: /api/research answers 501
+      # RESEARCH_NOT_CONFIGURED naming the missing variable, and everything else
+      # works unchanged.
+      #
+      # RENDER_API_KEY is the workspace key with Workflows > Read and
+      # Run workflow tasks > Run. WORKFLOW_SERVICE_TOKEN must match the value on
+      # the workflow service; it is what limits that service to three routes.
+      - key: RENDER_API_KEY
+        sync: false
+      - key: RESEARCH_WORKFLOW_SLUG
+        sync: false
+      - key: WORKFLOW_SERVICE_TOKEN
+        sync: false
 
 # ── Horizontal scaling (opt-in, do not enable blindly) ──────────────────────
 # Render does NOT load-balance on the free plan. To scale to multiple

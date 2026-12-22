@@ -1,0 +1,67 @@
+# Research Workflow CI — the gate for the Render Workflows service in `workflows/`.
+#
+# That service is a separate deploy with its own package and its own tests: the
+# evidence rule (a claim survives only if its quote is in the page it cites), the
+# depth budgets, the tolerant parsing of model replies, and the backend client's
+# error mapping. All of it is offline — fakes for the model, the searcher and the
+# reader — so this job needs no Render account and no provider keys.
+#
+# It is filtered to `workflows/**` so a UI-only or backend-only change does not
+# pay for it, and vice versa.
+name: Research Workflow CI
+
+on:
+  push:
+    paths:
+      - 'workflows/**'
+      - '.github/workflows/workflows.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'workflows/**'
+      - '.github/workflows/workflows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: workflows
+
+jobs:
+  verify:
+    name: Typecheck, build, and pipeline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: workflows/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      # 67 assertions: quote verification, source ranking, corroboration, the
+      # depth budgets, citation numbering, and the backend client's error codes.
+      # The end-to-end case asserts that every citation in a produced report is a
+      # page the run actually read — the one property that makes the output
+      # trustworthy.
+      - name: Run pipeline and client tests
+        run: node dist/tests/run.js

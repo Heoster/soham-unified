@@ -56,10 +56,13 @@ export const IDENTITY_REQUIRED_PREFIXES: readonly string[] = [
   '/agent',
   '/ai/pdf-analyzer',
   '/ai/image-solver',
+  // Deep research spends model and search budget on a durable Render Workflow
+  // run, and its report is bound to the account that started it.
+  '/research',
 ];
 
 /** Routes that cost a model call (or an outbound fetch) and are worth metering. */
-export const METERED_PREFIXES: readonly string[] = ['/chat', '/ai', '/device/memory', '/voice', '/image'];
+export const METERED_PREFIXES: readonly string[] = ['/chat', '/ai', '/device/memory', '/voice', '/image', '/research'];
 
 export interface AccessPolicyOptions {
   /** Test hook. */
@@ -125,6 +128,17 @@ export function accessPolicyMiddleware(options: AccessPolicyOptions = {}) {
   const allowAnonymousPaid = options.allowAnonymousPaid ?? process.env.ALLOW_ANONYMOUS_PAID === '1';
 
   return (req: Request, res: Response, next: NextFunction): void => {
+    /*
+     * The research workflow service is metered by Render, not by request count: it
+     * makes dozens of calls per report from one IP, and counting them as a
+     * visitor's daily allowance would starve the visitor and describe the spender
+     * wrongly. `service-caller.ts` has already restricted it to three routes.
+     */
+    if (req.serviceCaller) {
+      next();
+      return;
+    }
+
     const path = req.path;
     const uid = req.verifiedUserId;
     const clientIp = resolveClientIp(req);

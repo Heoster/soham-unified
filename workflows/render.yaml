@@ -1,0 +1,27 @@
+# Render Blueprint block for the research workflow service.
+#
+# Workflow services need a region, a runtime, a build command and a start command.
+# They do NOT take a `plan`: compute size is set per flow and per task in code
+# (see src/definitions.ts), and the default is Flex — up to 1 CPU / 4 GB, billed
+# only for the seconds a run is active.
+#
+# If this file sits at the repo root instead, keep `rootDir: workflows`. If the
+# service is deployed from a repository whose root IS this directory, drop rootDir.
+services:
+  - type: workflow
+    name: soham-research
+    runtime: node
+    region: oregon
+    rootDir: workflows
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    autoDeployTrigger: commit
+    envVars:
+      - key: SOHAM_BACKEND_URL
+        value: https://soham-backend-dwpp.onrender.com
+      # Same shared key as the backend's SOHAM_API_KEY. Prompted, never committed.
+      - key: SOHAM_API_KEY
+        sync: false
+      # Must match the backend's WORKFLOW_SERVICE_TOKEN.
+      - key: WORKFLOW_SERVICE_TOKEN
+        sync: false
