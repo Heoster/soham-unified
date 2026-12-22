@@ -4,7 +4,6 @@ const withPWA = require('@ducanh2912/next-pwa').default({
   // and scripts into caches ("pages", "next-static-js-assets", …) that nothing below
   // reads, so they only re-downloaded every page in the background.
   reloadOnOnline: true,
-  swcMinify: true,
   disable: process.env.NODE_ENV === 'development',
   register: true,
   skipWaiting: true,
@@ -141,7 +140,8 @@ const nextConfig = {
     serverActions: {
       bodySizeLimit: '25mb',
     },
-    serverComponentsExternalPackages: [
+    // Next 15 renamed this; keeping the old key is a hard build warning.
+    serverExternalPackages: [
       '@genkit-ai/ai',
       '@genkit-ai/core',
       'genkit',
@@ -161,7 +161,6 @@ const nextConfig = {
   },
   poweredByHeader: false,
   compress: true,
-  swcMinify: true,
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'placehold.co', pathname: '/**' },

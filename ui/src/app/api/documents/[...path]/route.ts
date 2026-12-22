@@ -31,9 +31,11 @@ function buildUpstreamUrl(path: string[], searchParams: URLSearchParams): string
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { path: string[] } },
+  { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  // Next 15 hands route params as a promise; awaiting is the contract now.
+  const { path } = await params;
+  const url = buildUpstreamUrl(path ?? [], request.nextUrl.searchParams);
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -51,9 +53,11 @@ export async function GET(
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { path: string[] } },
+  { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  // Next 15 hands route params as a promise; awaiting is the contract now.
+  const { path } = await params;
+  const url = buildUpstreamUrl(path ?? [], request.nextUrl.searchParams);
   try {
     // For multipart/form-data (upload), stream the body through as-is.
     const contentType = request.headers.get('content-type') ?? '';
@@ -83,9 +87,11 @@ export async function POST(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { path: string[] } },
+  { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  // Next 15 hands route params as a promise; awaiting is the contract now.
+  const { path } = await params;
+  const url = buildUpstreamUrl(path ?? [], request.nextUrl.searchParams);
   try {
     const res = await fetch(url, {
       method: 'DELETE',
