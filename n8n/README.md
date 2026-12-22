@@ -78,6 +78,64 @@ N8N_PATH=/workflow/ N8N_WEBHOOK_URL=http://localhost:8080/workflow/ docker compo
 cd ../server && npm run dev     # http://localhost:8080/workflow
 ```
 
+## Deploying it
+
+### The build error, and why it happens
+
+```
+error: failed to solve: failed to read dockerfile: open Dockerfile: no such file or directory
+```
+
+Render built from the **repository root** and looked for `Dockerfile` there. Our
+Dockerfile is in `n8n/`, so the build context and the Dockerfile path both have to
+say so, in full, relative to the repo root:
+
+| Render field | Value |
+| --- | --- |
+| Runtime | Docker |
+| Dockerfile Path | `./n8n/Dockerfile` |
+| Docker Build Context Directory | leave empty (repository root) |
+| Root Directory | leave empty |
+
+`dockerfilePath: ./Dockerfile` — the default — is the version that builds from `/`
+and fails. The context stays the repository root deliberately: `./n8n/Dockerfile`
+with a root context is correct whether Render resolves that path against the repo
+root or against the context, and this Dockerfile copies nothing, so the wider
+context costs only upload time (the root `.dockerignore` trims that). If you prefer a
+narrow context — Dockerfile Path `./Dockerfile`, context `n8n` — that works too;
+`render.yaml` picks the first because it cannot be misread.
+
+### From the Blueprint, or by hand
+
+**This repository has no root `render.yaml`** — there are two, `server/render.yaml`
+for the API and `n8n/render.yaml` for this. A Blueprint is created against a path you
+name, so pointing Render at this file is a separate step from pointing it at the
+backend's: **New → Blueprint →** repository, then the path `n8n/render.yaml`.
+
+If you would rather create the service in the dashboard, the four things that matter
+are in the table above, plus:
+
+- **Health Check Path `/workflow/`.** n8n is configured with `N8N_PATH=/workflow/`,
+  so its editor is under that prefix. `/healthz` moves under the base path too — and
+  has moved back and forth across n8n versions — so the editor root is the stable
+  thing to probe.
+- **`N8N_PORT` must equal the service's `PORT`.** Render routes to `PORT`; n8n listens
+  on `N8N_PORT`. Two variables, one number, both 10000 by default.
+- **Every variable in `env.example`**, in particular the Postgres block and
+  `N8N_ENCRYPTION_KEY`: without the first, the deploy works and then loses all its
+  data on the next restart.
+
+### Checking the image before Render does
+
+```bash
+docker build -f n8n/Dockerfile -t soham-n8n .    # same context and Dockerfile as Render
+docker run --rm -p 5678:10000 soham-n8n          # http://localhost:5678
+```
+
+A failed build here is the same failure, four minutes earlier. A successful deploy
+log ends with n8n reporting its editor URL and, on the first boot, running its
+database migrations.
+
 ## The free-plan arithmetic that decides this whole thing
 
 Render gives a workspace **750 free instance hours per month**, and a month is about

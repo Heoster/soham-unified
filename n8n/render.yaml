@@ -7,20 +7,31 @@ services:
   - type: web
     name: soham-n8n
     runtime: docker
-    # The whole repository is the blueprint; the image is built from this directory.
-    rootDir: n8n
-    dockerfilePath: ./Dockerfile
+    # `dockerfilePath: ./Dockerfile` (the default) builds from the repo root and
+    # fails with "failed to read dockerfile: open Dockerfile: no such file or
+    # directory", which is the error that produced these two lines.
+    #
+    # The path is the full repo-relative one, and the context stays the repo root:
+    # that combination is correct whether Render resolves the path against the repo
+    # root or against the context, and this Dockerfile copies nothing, so a wider
+    # context costs only upload time (.dockerignore at the root trims that).
+    dockerfilePath: ./n8n/Dockerfile
     dockerContext: .
     region: oregon
     plan: free
-    # Render requires the process to bind 0.0.0.0:$PORT. The Dockerfile sets
-    # N8N_PORT=10000, which is this service's PORT below.
-    healthCheckPath: /healthz
+    # n8n is configured with N8N_PATH=/workflow/ below, so its editor lives under
+    # that prefix and the probe has to go there too. `/healthz` moves under the
+    # base path (and has moved back and forth across versions), so the editor root
+    # is the stable thing to check.
+    healthCheckPath: /workflow/
     # n8n's data lives in Postgres, not in the repo, so a redeploy is only worth
     # doing when the image or the configuration changes. Deploy from the dashboard
     # when you mean it.
     autoDeployTrigger: 'off'
     envVars:
+      # Must equal this service's PORT — Render routes to PORT, n8n listens on
+      # N8N_PORT, and they are different variables for the same number. Both are
+      # 10000 by default; change one and you must change the other.
       - key: N8N_PORT
         value: 10000
       # n8n is reached at <backend>/workflow, so the URLs it generates must name
