@@ -2,8 +2,8 @@
   "$comment": [
     "The one place the rate and access policy is written down.",
     "",
-    "Nothing imports this at runtime \u2014 the proxy and the backend each keep inline",
-    "constants so a hot path does not read a file \u2014 and that is exactly why this",
+    "Nothing imports this at runtime — the proxy and the backend each keep inline",
+    "constants so a hot path does not read a file — and that is exactly why this",
     "file exists: `server/scripts/test-limit-parity.ts` and",
     "`ui/src/lib/rate-limit-parity.test.ts` both read it and fail CI when either",
     "side drifts. Before it, the same chat limit was 30 in the proxy, 20 in the",
@@ -43,17 +43,19 @@
     "/memory",
     "/agent",
     "/ai/pdf-analyzer",
-    "/ai/image-solver"
+    "/ai/image-solver",
+    "/research"
   ],
   "metered": [
     "/chat",
     "/ai",
     "/device/memory",
     "/voice",
-    "/image"
+    "/image",
+    "/research"
   ],
   "proxyNotes": {
-    "health": "uses the general tier (60/min) \u2014 a cheap GET must not eat the chat budget",
+    "health": "uses the general tier (60/min) — a cheap GET must not eat the chat budget",
     "windowsMs": "every proxy tier except communityPost/communityReport is per 60s"
   }
 }

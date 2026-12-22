@@ -15,6 +15,7 @@
  * │ preferredModel  │ string   │ Optional. AI model ID for synthesis      │
  * │ maxResults      │ number   │ Optional. Max results (default: 8)       │
  * │ includeTrace    │ boolean  │ Optional. Return step-by-step trace      │
+ * │ sourcesOnly     │ boolean  │ Optional. Rank sources, skip synthesis   │
  * └─────────────────┴──────────┴──────────────────────────────────────────┘
  *
  * Response:
@@ -45,7 +46,7 @@ export async function searchHandler(req: Request, res: Response): Promise<void> 
 
   try {
     // ── Validation ──────────────────────────────────────────────────────────
-    const { query, preferredModel, maxResults, includeTrace } = req.body;
+    const { query, preferredModel, maxResults, includeTrace, sourcesOnly } = req.body;
 
     if (!query || typeof query !== 'string') {
       res.status(400).json({
@@ -72,6 +73,13 @@ export async function searchHandler(req: Request, res: Response): Promise<void> 
       preferredModel: typeof preferredModel === 'string' ? preferredModel : undefined,
       maxResults: typeof maxResults === 'number' ? Math.min(maxResults, 15) : 8,
       includeStepTrace: includeTrace === true,
+      /*
+       * The research workflow service asks for sources only: it writes its own
+       * report from verified quotes, so a second AI summary here would cost a model
+       * call and produce text that cannot be cited. Everyone else gets the full
+       * pipeline, unchanged.
+       */
+      sourcesOnly: sourcesOnly === true,
     });
 
     // ── Response ────────────────────────────────────────────────────────────

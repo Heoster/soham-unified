@@ -1,0 +1,24 @@
+{
+  "name": "soham-research-workflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Render Workflows service: deep research, source digests and option comparisons for SOHAM.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "research": "npm run build && node dist/local.js",
+    "test": "npm run build && node dist/tests/run.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@renderinc/sdk": "^1.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

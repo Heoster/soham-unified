@@ -19,11 +19,15 @@ on:
   push:
     paths:
       - 'server/**'
+      # The access policy and its limits are written down in `shared/`, and both
+      # sides are asserted here. A change there must run this job.
+      - 'shared/**'
       - '.github/workflows/server.yml'
   pull_request:
     branches: [main]
     paths:
       - 'server/**'
+      - 'shared/**'
       - '.github/workflows/server.yml'
   workflow_dispatch:
 
@@ -126,6 +130,13 @@ jobs:
       # and that a misconfigured verifier blames itself instead of the browser.
       - name: Run user identity signature and routing checks
         run: npm run test:identity
+
+      # The research plane: the second credential that lets the workflow service
+      # reach three routes and no others, the HMAC handles that bind a run to one
+      # account, and the mapping of Render's run statuses onto four states a
+      # client can act on. All offline, with a fake runner.
+      - name: Run research workflow plane checks
+        run: npm run test:research
 
       # Render may omit devDependencies; postinstall must still compile.
       - name: Verify production-only install and build

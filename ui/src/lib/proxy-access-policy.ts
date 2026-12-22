@@ -20,10 +20,11 @@ export const IDENTITY_REQUIRED_IN_PROXY = [
   '/agent',
   '/ai/pdf-analyzer',
   '/ai/image-solver',
+  '/research',
 ] as const;
 
 /** Routes that cost a model call, and are counted against the caller. */
-export const METERED_IN_PROXY = ['/chat', '/ai', '/device/memory', '/voice', '/image'] as const;
+export const METERED_IN_PROXY = ['/chat', '/ai', '/device/memory', '/voice', '/image', '/research'] as const;
 
 function matchesAny(path: string, prefixes: readonly string[]): boolean {
   return prefixes.some(

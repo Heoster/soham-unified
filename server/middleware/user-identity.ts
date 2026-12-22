@@ -1,6 +1,10 @@
 import type { Request, Response, NextFunction } from 'express';
 import { createPublicKey, verify } from 'crypto';
 import { logger } from '../utils/logger';
+// The `requestId` augmentation lives in `./request-id`; importing it keeps this
+// module typechecking when it is loaded on its own (its test suite does exactly
+// that, and used to fail to compile for want of this line).
+import './request-id';
 
 declare global {
   namespace Express {

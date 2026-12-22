@@ -8,11 +8,13 @@
 | :-- | :-- | :-- |
 | **UI (frontend)** | Vercel (free tier) | https://soham-ai.vercel.app/ |
 | **Server (backend API)** | Render (free tier) | https://soham-backend-dwpp.onrender.com/ |
+| **Research workflows** | Render Workflows (paid per active second — see below) | deployed from `workflows/`, triggered by the backend |
 
 Free-tier notes:
 
 - The Render free web service runs a single instance and spins down after idle periods, so the first request after inactivity can hit a cold start while the service wakes.
 - The Vercel free deployment serves the Next.js frontend; its server-side API routes proxy to the Render backend using server-side environment variables, so the browser never talks to Render directly or holds backend secrets.
+- **Deep research needs a paid Render product.** Render Workflows has no free plan: it bills per active second (Flex plan, $0.20/CPU-hour + $0.05/GB-hour) and a run is not billed while it is suspended between steps. The optional workflow service in `workflows/` is therefore off by default — with no `RENDER_API_KEY` the backend answers `501 RESEARCH_NOT_CONFIGURED` and everything else keeps working.
 
 ---
 
@@ -21,6 +23,7 @@ Free-tier notes:
 ```
 soham-unified/
 ├── README.md               ← this file
+├── workflows/              ← Render Workflows service: deep research jobs (own package)
 ├── server/                 ← SOHAM backend (Express + TypeScript)
 │   ├── adapters/           ← provider clients (Google, OpenRouter, Groq, Cloudflare)
 │   ├── core/               ← agent orchestrator and planner loop
@@ -46,7 +49,7 @@ soham-unified/
     └── package.json
 ```
 
-Each subproject keeps its own `package.json`, lockfile, and test suites, so either side can still be built, tested, and reasoned about in isolation. CI runs from the repository root — `.github/workflows/server.yml` and `.github/workflows/ui.yml`, each path-filtered to its own subtree — because GitHub Actions only reads `.github/workflows/` at the root. The older per-project copies (`server/.github/workflows/ci.yml`, `ui/.github/workflows/ci.yml`) are kept for a future standalone split and are marked as not executed.
+Each subproject keeps its own `package.json`, lockfile, and test suites, so either side can still be built, tested, and reasoned about in isolation. CI runs from the repository root — `.github/workflows/server.yml`, `ui.yml` and `workflows.yml`, each path-filtered to its own subtree — because GitHub Actions only reads `.github/workflows/` at the root. The older per-project copies (`server/.github/workflows/ci.yml`, `ui/.github/workflows/ci.yml`) are kept for a future standalone split and are marked as not executed.
 
 ---
 
@@ -110,7 +113,9 @@ Live-data behavior is deliberately conservative (`docs/LIVE_DATA_RESILIENCE.md`)
 | :-- | :-- | :-- |
 | GET | `/api/health`, `/api/health/live`, `/api/health/ready`, `/api/health/services` | Health and inventory reports |
 | POST | `/api/chat`, `/api/chat/stream` | Chat with orchestration, memory, and SSE streaming |
-| POST | `/api/ai/search` | Tiered web search with synthesis and citations |
+| POST | `/api/ai/search` | Tiered web search with synthesis and citations (`sourcesOnly: true` skips synthesis) |
+| POST | `/api/ai/read-page` | Readable text of one URL, through the SSRF-guarded reader |
+| GET/POST | `/api/research`, `/api/research/:handle` | Deep research runs on the workflow service (signed-in only) |
 | POST | `/api/ai/play-video` | YouTube play resolver returning embed/watch URLs |
 | POST | `/api/ai/solve`, `/summarize`, `/translate`, `/quiz`, `/recipe`, `/joke`, `/dictionary`, `/fact-check`, `/sentiment`, `/grammar`, `/classify` | Skill tools |
 | POST | `/api/ai/pdf-analyzer`, `/api/ai/image-solver` | Multimodal PDF/image analysis |
@@ -134,6 +139,27 @@ npm run build && npm start
 ```
 
 Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
+
+---
+
+## Research workflows (`workflows/`)
+
+Deep research is the wrong shape for a request handler: it plans, fans out several searches, reads up to ten pages, cross-checks the claims, and writes a cited report — minutes of wall clock across many third-party calls, where any one of them may fail alone. So it runs as its own **Render Workflows** service, in its own package, with its own deploy and its own failure domain.
+
+The backend starts a run and polls it; the work happens there:
+
+```
+POST   /api/research            → start a flow run, return a signed handle
+GET    /api/research/:handle    → state: queued | running | succeeded | failed | canceled
+DELETE /api/research/:handle    → stop a run that is costing money
+GET    /api/research            → is this deployment wired for research, and what would it call
+```
+
+**The rule that makes the output worth reading:** a claim reaches the report only if the quote attached to it appears in the page that is cited. That is enforced in code after the model speaks (`workflows/src/research/evidence.ts`), not asked for in a prompt. Citations are numbered from claim ids at render time, so the model never writes a link; claims resting on a single source are labelled as such, and disagreements between sources are marked rather than resolved. `workflows/` asserts this end to end: every citation in a produced report must be a URL the run actually read.
+
+Cost, honestly: **there is no free Render Workflows tier.** Flex bills $0.20/CPU-hour and $0.05/GB-hour for active seconds only, and suspended runs are free, so a run that spends its time waiting on searches and model calls costs a fraction of a cent in compute — the model and search calls are the real cost, which is why the depth budgets cap them (`quick` 5 model calls, `deep` 14). Deployment steps, the local runner and the limits are in `workflows/README.md`.
+
+Without `RENDER_API_KEY` and `RESEARCH_WORKFLOW_SLUG` on the backend, `POST /api/research` answers `501 RESEARCH_NOT_CONFIGURED` naming the missing variable, and `POST /api/ai/search` remains the honest shallow option.
 
 ---
 

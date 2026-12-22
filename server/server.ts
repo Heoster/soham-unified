@@ -1,5 +1,6 @@
 import { userIdentityMiddleware, logIdentityConfig } from './middleware/user-identity';
 import { accessPolicyMiddleware } from './middleware/access-policy';
+import { workflowServiceMiddleware } from './middleware/service-caller';
 import { whoamiHandler } from './routes/whoami';
 /**
  * SOHAM Backend Server — Production Entry Point
@@ -56,6 +57,13 @@ import { chatHandler } from './routes/chat';
 import { chatPersonalityHandler } from './routes/chat-personality';
 import { chatStreamHandler } from './routes/chat-stream';
 import { searchHandler } from './routes/ai/search';
+import { readPageHandler } from './routes/ai/read-page';
+import {
+  researchCapabilityHandler,
+  startResearchHandler,
+  getResearchHandler,
+  cancelResearchHandler,
+} from './routes/research';
 import { playVideoHandler } from './routes/ai/play-video';
 import { solveHandler } from './routes/ai/solve';
 import { summarizeHandler } from './routes/ai/summarize';
@@ -240,6 +248,13 @@ app.use('/api', rateLimitMiddleware);
 // Signed user identity is independent of the shared service API key.
 app.use('/api', userIdentityMiddleware());
 /*
+ * Machine callers (the research workflow service) present a second, narrower
+ * credential. It must run before the access policy: the workflow makes dozens of
+ * calls from one IP per run, and counting them against a human's daily allowance
+ * would both starve the visitor and misdescribe who spent the budget.
+ */
+app.use('/api', workflowServiceMiddleware());
+/*
  * After identity, before any handler: identity-only routes are refused, and the
  * metered ones are counted against the caller — a daily allowance per IP while
  * anonymous, a per-minute allowance per account once signed in.
@@ -275,6 +290,12 @@ app.post('/api/chat/stream',      chatStreamHandler);
 
 // ── AI Tools (60s timeout) ────────────────────────────────────────────────────
 app.post('/api/ai/search',       withTimeout(searchHandler,      60_000));
+/*
+ * One URL in, its readable text out. Built for the research workflow service, which
+ * needs page text to quote from; it reuses the guarded reader, so there is still
+ * exactly one SSRF path in this codebase.
+ */
+app.post('/api/ai/read-page',    withTimeout(readPageHandler,    90_000));
 app.post('/api/ai/play-video',   withTimeout(playVideoHandler,   30_000));
 app.post('/api/ai/solve',        withTimeout(solveHandler,       60_000));
 app.post('/api/ai/summarize',    withTimeout(summarizeHandler,   60_000));
@@ -291,6 +312,12 @@ app.post('/api/ai/fact-check',   withTimeout(factCheckHandler,   60_000));
 // ── Heavy routes (120s timeout — PDF/image processing) ────────────────────────
 app.post('/api/ai/image-solver', withTimeout(imageSolverHandler,  120_000));
 app.post('/api/ai/pdf-analyzer', withTimeout(pdfAnalyzerHandler,  120_000));
+
+// ── Research (durable runs on the workflow service) ───────────────────────────
+app.get   ('/api/research',          withTimeout(researchCapabilityHandler, 15_000));
+app.post  ('/api/research',          withTimeout(startResearchHandler,      20_000));
+app.get   ('/api/research/:handle',  withTimeout(getResearchHandler,        20_000));
+app.delete('/api/research/:handle',  withTimeout(cancelResearchHandler,     20_000));
 
 // ── Image Generation ──────────────────────────────────────────────────────────
 app.post('/api/image/generate',    withTimeout(generateImageHandler,   90_000));
@@ -353,7 +380,7 @@ app.delete('/api/documents/:id',   withTimeout(deleteDocumentHandler,  60_000));
 const knownPaths = new Set([
   '/api/health', '/api/health/live', '/api/health/ready', '/api/health/services', '/api/whoami',
   '/api/chat', '/api/chat/personality', '/api/chat/stream',
-  '/api/ai/search', '/api/ai/solve', '/api/ai/summarize', '/api/ai/play-video',
+  '/api/ai/search', '/api/ai/solve', '/api/ai/summarize', '/api/ai/play-video', '/api/ai/read-page',
   '/api/ai/image-solver', '/api/ai/pdf-analyzer',
   '/api/ai/translate', '/api/ai/sentiment', '/api/ai/classify',
   '/api/ai/grammar', '/api/ai/quiz', '/api/ai/recipe',
@@ -367,6 +394,7 @@ const knownPaths = new Set([
   '/api/memory/knowledge/search', '/api/memory/knowledge/correction',
   '/api/memory/knowledge/suggestion',
   '/api/documents', '/api/documents/upload', '/api/documents/:id',
+  '/api/research',
 ]);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -394,6 +422,11 @@ app.use((req: Request, res: Response) => {
       'POST /api/chat',
       'POST /api/chat/personality',
       'POST /api/ai/search',
+      'POST /api/ai/read-page',
+      'GET  /api/research',
+      'POST /api/research',
+      'GET  /api/research/:handle',
+      'DELETE /api/research/:handle',
       'POST /api/ai/play-video',
       'POST /api/ai/solve',
       'POST /api/ai/summarize',
