@@ -14,6 +14,23 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+/*
+ * Forward the user's identity to the backend.
+ *
+ * This route is a thin proxy, and until now it dropped `X-User-Token` — so a
+ * signed-in visitor arrived at the backend looking anonymous, which costs them
+ * their memory, their per-account allowance and (on private routes) the request
+ * itself. The header is only ever forwarded, never interpreted here: the backend
+ * verifies the signature.
+ */
+function withUserToken(request: Request | undefined, headers: Record<string, string>): Record<string, string> {
+  // `undefined` for an OPTIONS preflight, which carries no identity to forward.
+  const token = request?.headers.get('x-user-token');
+  if (token) headers['X-User-Token'] = token;
+  return headers;
+}
+
+
 const SERVER_URL =
   process.env.NEXT_PUBLIC_SERVER_URL ||
   process.env.SERVER_URL ||
@@ -39,7 +56,7 @@ export async function GET(
   try {
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${SOHAM_API_KEY}` },
+      headers: withUserToken(request, { Authorization: `Bearer ${SOHAM_API_KEY}` }),
     });
     const data = await res.json().catch(() => ({}));
     return NextResponse.json(data, { status: res.status });
@@ -72,7 +89,7 @@ export async function POST(
 
     const res = await fetch(url, {
       method: 'POST',
-      headers,
+      headers: withUserToken(request, headers),
       body,
     });
     const data = await res.json().catch(() => ({}));
@@ -110,10 +127,10 @@ export async function DELETE(
 export async function OPTIONS() {
   return new Response(null, {
     status: 204,
-    headers: {
+    headers: withUserToken(undefined, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    },
+    }),
   });
 }

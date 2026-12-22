@@ -5,6 +5,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, getClientIp, LIMITS } from '@/lib/rate-limiter';
 
+/*
+ * Forward the user's identity to the backend.
+ *
+ * This route is a thin proxy, and until now it dropped `X-User-Token` — so a
+ * signed-in visitor arrived at the backend looking anonymous, which costs them
+ * their memory, their per-account allowance and (on private routes) the request
+ * itself. The header is only ever forwarded, never interpreted here: the backend
+ * verifies the signature.
+ */
+function withUserToken(request: Request | undefined, headers: Record<string, string>): Record<string, string> {
+  // `undefined` for an OPTIONS preflight, which carries no identity to forward.
+  const token = request?.headers.get('x-user-token');
+  if (token) headers['X-User-Token'] = token;
+  return headers;
+}
+
+
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || process.env.SERVER_URL || 'http://localhost:8080';
 const SOHAM_API_KEY = process.env.SOHAM_API_KEY;
 
@@ -53,7 +70,7 @@ export async function POST(request: NextRequest) {
   if (!rl.success) {
     return NextResponse.json(
       { error: 'RATE_LIMITED', message: 'Too many requests. Please wait a moment.' },
-      { status: 429, headers: { ...corsHeaders, 'Retry-After': String(Math.ceil(rl.retryAfterMs / 1000)) } }
+      { status: 429, headers: withUserToken(request, { ...corsHeaders, 'Retry-After': String(Math.ceil(rl.retryAfterMs / 1000)) }) }
     );
   }
 
@@ -79,7 +96,7 @@ export async function POST(request: NextRequest) {
 
     const upstream = await fetch(`${SERVER_URL}/api/chat`, {
       method: 'POST',
-      headers: backendHeaders,
+      headers: withUserToken(request, {...backendHeaders}),
       body: JSON.stringify(body),
     });
 

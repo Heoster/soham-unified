@@ -10,25 +10,63 @@ Items marked **Fixed** changed in this branch. Items marked **Decide** are a pro
 
 ## 1. Findings, ranked by (exploitability × cost)
 
-### 1. SSRF through URL-reading tools — *Decide (needs allow-list design)*
+### 1. Untrusted URLs handed to third-party readers — **Fixed**
 
-`server/tools/agent-tools.ts:252` calls `await fetch(url)` on a URL that arrives from the model and from chat history (`:240`, `:649`). `server/tools/page-reader.ts:53` only checks that the string starts with `http://` or `https://`. There is no DNS resolution, no private-range check, and no `redirect` policy, so:
+*Correction to the first version of this audit:* it said the backend fetched
+user-supplied URLs itself. Re-reading the call path, it does not. `web_read`
+goes to Jina Reader (`https://r.jina.ai/<url>`) and falls back to Firecrawl, and
+both fetch from *their* network. So there was no direct SSRF against this
+process — which also means the first assessment overstated what was reachable
+from here, and it is worth saying so plainly.
 
-- `http://169.254.169.254/latest/meta-data/iam/security-credentials/` on a cloud host returns instance credentials;
-- `http://localhost:8080/api/health` reaches the backend from inside its own network namespace;
-- an attacker-controlled public URL can 302 to either of the above, because redirects are followed by default.
+What was still wrong: we were handing arbitrary URLs — private hosts, `file:`,
+metadata endpoints — to a paid third party with our key, and injecting whatever
+came back into a prompt as trusted page text. That lends the key to an SSRF proxy
+and launders intranet content into an answer.
 
-**Cost:** total. On any host with a metadata service this is credential theft; on Render it is at minimum an authenticated-looking probe of the backend's own surface.
+**Fix:** `server/tools/url-safety.ts` validates before anything leaves the process
+— http/https only, no credentials in the URL, ports 80/443, literal and
+resolved addresses refused in loopback / `10/8` / `172.16/12` / `192.168/16` /
+CGNAT / link-local / ULA ranges, `*.internal` and `*.local` refused by name, a
+`RESOLUTION_FAILED` refusal when DNS says nothing. Applied in `page-reader`,
+`firecrawl` and the YouTube reader; responses are read through a byte cap
+(`readTextCapped`) so a hostile "page" cannot be a memory DoS. `fetchPublicUrl()`
+exists for the day a direct fetch is added: it re-validates every redirect hop.
+`ALLOW_PRIVATE_URL_FETCH`-style opt-in is deliberately not exposed on the reader
+path; the option exists for self-hosted callers.
 
-**Fix:** one shared `assertPublicUrl()` — resolve the host, reject loopback / `10/8` / `172.16/12` / `192.168/16` / `169.254/16` / `::1` / `fc00::/7` / `*.internal` / bare IPs in those ranges, then `fetch(..., { redirect: 'manual' })` and re-validate on every hop (max 3). Also cap response size and decompressed bytes. Not done in this PR because the allow-list belongs with the tool contract (some tools legitimately read intranet hosts in self-hosted installs) — it needs a decision, not a patch.
+The UI already had the equivalent guard (`ui/src/lib/agent-web.ts`) for
+`/api/agent/fetch`, including DNS resolution and a private-range table.
 
-### 2. Anonymous access to every paid route — *Decide (product decision)*
+### 2. Anonymous access to every paid route — **Fixed**
 
-`ui/src/app/api/soham/[...path]/route.ts` attaches `SOHAM_API_KEY` to every proxied request and never requires `X-User-Token`. The backend gate (`server/server.ts ~208`) is that single shared bearer for all of `/api`. So an unauthenticated visitor gets chat, image generation and TTS at the project's expense, bounded only by the IP limiter — which item 4 shows is trivially rotated.
+It was worse than the first version said. The proxy was only half of it: a scan of
+`ui/src/app/api/**` found routes that called models *directly*, with no token and
+no limit —
 
-**Cost:** the provider bill. Unbounded in principle, per-IP-limited in practice.
+| route | what it allowed |
+|---|---|
+| `/api/web-search` | model call, `Access-Control-Allow-Origin: *` — usable from any page on the internet |
+| `/api/ai/summarize` | model call, unauthenticated |
+| `/api/ai/image-solver` | model call, 20 MB body, 120 s budget |
+| `/api/ai/pdf-analyzer` | same |
+| `/api/generate-image` | service key forwarded, owner taken from the request body |
+| `/api/profile?userId=` | **any** user's profile and memories, anonymous, CORS `*` |
+| `/api/storage/cleanup` | authorised by a hardcoded default token |
+| `/api/admin/refresh-models` | no auth at all |
 
-**Fix:** two tiers. Keep `/api/chat/stream` reachable anonymously but with a hard per-IP daily cap and no tools; require a verified user token for image, voice, and anything that writes. Per-user quotas then become real, because the identity is verified rather than asserted (`server/middleware/user-identity.ts` already knows how).
+**Fix, in three layers:**
+1. `ui/src/lib/api-auth.ts` verifies identity through the backend's own
+   `/api/whoami` (one verifier, cached five minutes by token hash) and every
+   expensive route now requires it. `/api/profile` scopes to the verified uid and
+   answers 403 `USER_ID_MISMATCH` otherwise; `/api/generate-image` takes the owner
+   from the token; the operator endpoints require `ADMIN_TOKEN` /
+   `STORAGE_CLEANUP_TOKEN` and are *disabled* when unset.
+2. `server/middleware/access-policy.ts` refuses anonymous callers on
+   identity-only routes and meters the rest — a daily allowance per IP while
+   anonymous, a per-minute allowance per account once signed in. Refusals name
+   themselves: `AUTH_REQUIRED`, `ANONYMOUS_QUOTA_EXHAUSTED`, `USER_RATE_LIMITED`.
+3. The proxy refuses the same routes before spending the hop.
 
 ### 3. Client IP is spoofable, so the limiter has no floor — **Fixed**
 
@@ -36,13 +74,32 @@ Items marked **Fixed** changed in this branch. Items marked **Decide** are a pro
 
 Now: platform-written headers only (`x-vercel-forwarded-for`, then `x-real-ip`, then the **last** forwarded hop), and `cf-connecting-ip` only when `TRUST_CF_HEADERS=1` says we are actually behind Cloudflare. Covered by `ui/src/lib/client-ip.test.ts` (5 cases, including the exact bypass).
 
-### 4. Proxy buffers the body before any limit applies — *Decide*
+### 4. Proxy buffered the body before any limit applied — **Fixed**
 
-`route.ts` does `await request.arrayBuffer()` with no size cap, so a client can make the Next runtime hold arbitrarily large bodies in memory before the backend's 1 mb / 20 mb parsers ever see them. Streaming the body straight through, with a `Content-Length` precheck and a per-route cap, removes the amplification.
+`await request.arrayBuffer()` with no cap meant a client could make the function
+hold an arbitrarily large body before the backend's parsers ever saw it. The
+proxy now checks `Content-Length` and answers 413 without forwarding, then streams
+the body through a counting reader that aborts past the cap (1 MB, 20 MB on the
+three file routes) — so the limit is enforced on bytes, not on a header the
+caller can understate.
 
-### 5. Rate-limit table drift — *Decide (small)*
+### 5. Rate-limit table drift — **Fixed**
 
-Three numbers describe the same route: proxy `chat 30/min`, backend `/chat 20/min`, and the backend module doc still says 60 (`server/middleware/rate-limit.ts`). With no `UPSTASH_REDIS_*` configured the counter is per-process, so on a multi-instance deploy every limit multiplies by instance count and resets on restart. One table, imported by both sides, with the Redis requirement stated in the error message when it is absent.
+Three numbers described the same route: proxy 30/min, backend 20/min, and "60" in
+the backend's own doc comment. `shared/api-limits.json` is now the single written
+policy, and `server/scripts/test-limit-parity.ts` +
+`ui/src/lib/rate-limit-parity.test.ts` fail CI if either side drifts.
+
+A related bug surfaced while fixing it: the backend keyed limits on `req.ip`,
+which behind the proxy is **the proxy** — one bucket for every visitor in the
+world, so `20/min` on chat was a global ceiling and everyone would have started
+seeing 429 together under load. The proxy now signs the client's address
+(HMAC-SHA256 with the service key) and the backend's
+`middleware/client-ip.ts` verifies it, falling back to the socket address. An
+unsigned `X-Client-IP` cannot buy a fresh bucket.
+
+Still true and documented rather than fixed: without `UPSTASH_REDIS_*` the
+counters are per-process, so N instances multiply the allowance by N.
 
 ### 6. A secret under a `NEXT_PUBLIC_` name — **Fixed**
 
@@ -54,7 +111,7 @@ The same module dereferences `SUPABASE_SERVICE_ROLE_KEY` and `UPSTASH_VECTOR_RES
 
 `server/routes/memory/extract.ts:44` and `server/routes/memory/device-extract.ts:106` returned `details: error.message`. That is internal error text (provider URLs, table names, SQL fragments) to any signed-in caller. Both now log the reason and tell the client only that the step was skipped — which is also more honest, since extraction failure is designed not to cost the user their reply.
 
-### 8. Dependency debt — *Decide (scheduled upgrade)*
+### 8. Dependency debt — **Fixed (one residual, documented)**
 
 `npm audit --omit=dev`: **`server/` is clean (0 advisories)**. `ui/` reports 44 (1 critical, 11 high, 28 moderate, 4 low), all transitively through four direct dependencies:
 
@@ -65,17 +122,54 @@ The same module dereferences `SUPABASE_SERVICE_ROLE_KEY` and `UPSTASH_VECTOR_RES
 | `zod` | ^3.22.4 | 4.6.7 (major) |
 | `@ducanh2912/next-pwa` | — | 8.3.0 |
 
-The `undici` advisories matter more than their label: unbounded decompression on outbound `fetch` is a memory DoS reachable through item 1. Node's built-in `fetch` is not affected by the npm `undici` entry, but any explicit `undici`/`@grpc` use is.
+The critical ones were Next's **unauthenticated remote code execution in the image
+optimizer** (AVIF, then SVG) — live against any deployment serving `/_next/image`,
+including this one. That is what made this the one item not worth scheduling.
 
-Nothing here is urgent enough to rush a framework major mid-flight; it is urgent enough to schedule with a date.
+**Done:** `next` 15.5.31 (every Next advisory in range cleared — the audit's "fix
+requires 16" was where the package range ended, not where the CVEs did), React 19,
+`firebase` 13.5.1, `zod` 4.6.7, plus `@radix-ui/react-select` and `lucide-react`
+bumped to versions whose peer ranges accept React 19, and a
+`serialize-javascript` override (7.1.3) for the workbox build-time chain.
+Production advisories: **44 → 29**, critical **1 → 0**, high **11 → 5**.
 
-### 9. Weakened CSP — *Decide*
+**Residual, and why it is acceptable:** the five remaining highs are genkit's own
+`zod` copy (the advisory needs an attacker-controlled *schema*; every schema here
+is written in code), two `@opentelemetry` packages (exporter code paths we do not
+expose), Next's bundled `postcss` (build-time; the top-level postcss is 8.5.35),
+and `serialize-javascript`'s remaining low/moderate entries behind workbox. None
+sits in a runtime path reachable with attacker input. `server/` is clean.
 
-`ui/src/middleware.ts` ships `script-src 'self' 'unsafe-inline' 'unsafe-eval'` plus ad-network hosts. The markdown path itself is properly defended — `rehypeRaw` feeds `rehypeSanitize` with `chatSanitizeSchema` (`ui/src/lib/markdown-sanitize.ts:125`), which strips `script`/`style`/`iframe`/`object`/`embed`/`form`/`link`/`meta` and keeps `clobber`. So this is defence-in-depth erosion, not an open XSS. A nonce-based `script-src` would restore the second line of defence.
+### 9. Weakened CSP — **Partially fixed, deliberately**
 
-### 10. Health endpoint discloses key inventory — *Decide (low)*
+`ui/src/middleware.ts` ships `script-src 'self' 'unsafe-inline' 'unsafe-eval'` plus
+ad-network hosts. The markdown path itself is properly defended — `rehypeRaw` feeds
+`rehypeSanitize` with `chatSanitizeSchema`, which strips
+`script`/`style`/`iframe`/`object`/`embed`/`form`/`link`/`meta` — so this is
+defence-in-depth erosion, not an open XSS.
 
-`/api/health*` is deliberately unauthenticated (`server/server.ts` exempts it) and reports per-provider probe status. Useful for the dashboard, also a free map of which keys exist and which are failing. Split into a cheap public liveness response and a detailed one behind the bearer.
+**Added:** `frame-ancestors 'self'` (the modern counterpart to the
+`X-Frame-Options` already sent), `upgrade-insecure-requests` in production, and a
+`base-uri`/`form-action` pair that was already correct and is now documented as
+load-bearing.
+
+**Deliberately not done:** the nonce migration. `'unsafe-eval'` is required by one
+feature — the code runner executes user JavaScript in a Worker via `new Function`,
+and a Worker inherits the document policy — and `'unsafe-inline'` is used by Next's
+inline bootstrap and by AdSense's injected loader. Moving to
+`'nonce-…' 'strict-dynamic'` is the right destination, but it has to be verified in
+a browser against ads, the PWA worker and the Firebase messaging worker. Shipping
+it unverified in the same change as everything else would risk a blank page, which
+is worse than the directive it would remove. The reasoning is now a comment in
+`middleware.ts` next to the line someone would edit.
+
+### 10. Health endpoint disclosed key inventory — **Fixed**
+
+`/api/health*` was deliberately unauthenticated — the exemption matched
+`/health*`, so `/api/health/services` (every provider, whether its key is
+configured, which are failing) answered anyone. Now only `/health`,
+`/health/live` and `/health/ready` are public: an uptime monitor needs those and
+they disclose nothing. `/health/services` requires the service key.
 
 ### 11. A dead keyless door — **Fixed**
 
@@ -153,14 +247,26 @@ Items 1 and 3 are weeks, not quarters, and they are the ones that show up in use
 
 | # | Finding | Status |
 |---|---|---|
-| 1 | SSRF in URL tools | open — needs allow-list decision |
-| 2 | Anonymous paid routes | open — product decision |
+| 1 | Untrusted URLs handed to Jina/Firecrawl | **fixed** + tests |
+| 2 | Anonymous paid routes (8 edge routes, incl. one IDOR) | **fixed** + tests |
 | 3 | Spoofable client IP | **fixed** + tests |
-| 4 | Proxy body buffering | open — small |
-| 5 | Rate-limit drift | open — small |
+| 4 | Proxy body buffering | **fixed** + tests |
+| 5 | Rate-limit drift + one global bucket | **fixed** + parity tests |
 | 6 | `NEXT_PUBLIC_` secret pattern | **fixed** + guard test |
 | 7 | Error text to clients | **fixed** |
-| 8 | Dependency debt (ui) | open — scheduled; server clean |
-| 9 | Weak CSP | open — nonce migration |
-| 10 | Health discloses inventory | open — low |
+| 8 | Dependencies (1 critical, 11 high) | **fixed** — 0 critical, 5 high, none runtime-reachable |
+| 9 | Weak CSP | directives added; nonce migration documented, not shipped |
+| 10 | Health disclosed inventory | **fixed** |
 | 11 | Dead keyless rewrite | **fixed** |
+
+### What the fixes cost, and what they did not fix
+
+- **A signed-in user is now required** for image generation, voice, document and
+  PDF processing, memory, and the private agent surface. Anonymous visitors keep
+  chat and the AI tools, up to 60 requests a day per IP, and the refusal says to
+  sign in.
+- **The counters are per process.** One instance is exact; N instances multiply
+  the allowance by N. `UPSTASH_REDIS_*` is the fix and it already exists for the
+  rate limiter.
+- **The CSP nonce migration** is the one audit item left open on purpose, with the
+  reason written next to the line in `middleware.ts`.

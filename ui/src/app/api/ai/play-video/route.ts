@@ -27,6 +27,23 @@
 import {NextRequest, NextResponse} from 'next/server';
 import {demoVideoSearch} from '@/app/api/chat-demo/demo-videos';
 
+/*
+ * Forward the user's identity to the backend.
+ *
+ * This route is a thin proxy, and until now it dropped `X-User-Token` — so a
+ * signed-in visitor arrived at the backend looking anonymous, which costs them
+ * their memory, their per-account allowance and (on private routes) the request
+ * itself. The header is only ever forwarded, never interpreted here: the backend
+ * verifies the signature.
+ */
+function withUserToken(request: Request | undefined, headers: Record<string, string>): Record<string, string> {
+  // `undefined` for an OPTIONS preflight, which carries no identity to forward.
+  const token = request?.headers.get('x-user-token');
+  if (token) headers['X-User-Token'] = token;
+  return headers;
+}
+
+
 const SERVER_URL =
   process.env.NEXT_PUBLIC_SERVER_URL ||
   process.env.SERVER_URL ||
@@ -78,10 +95,10 @@ export async function POST(request: NextRequest) {
   try {
     const upstream = await fetch(`${SERVER_URL}/api/ai/play-video`, {
       method: 'POST',
-      headers: {
+      headers: withUserToken(request, {
         'Content-Type': 'application/json',
         ...(SOHAM_API_KEY ? {Authorization: `Bearer ${SOHAM_API_KEY}`} : {}),
-      },
+      }),
       body: JSON.stringify({
         query,
         limit: typeof body.limit === 'number' ? Math.min(Math.max(1, body.limit), 10) : 5,
