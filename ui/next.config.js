@@ -221,15 +221,18 @@ const nextConfig = {
   },
 };
 
-// ── Server proxy: forward /server/* → Express backend ─────────────────────────
-const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || process.env.SERVER_URL || 'http://localhost:8080';
-
-nextConfig.rewrites = async () => [
-  {
-    source: '/server-api/:path*',
-    destination: `${SERVER_URL}/api/:path*`,
-  },
-];
+/*
+ * ── No bare rewrite to the backend ──────────────────────────────────────────
+ *
+ * There used to be one: `/server-api/:path*` → `${SERVER_URL}/api/:path*`. It
+ * could only ever produce a 401, because a Next rewrite forwards the browser's
+ * headers and the browser has no `Authorization: Bearer <SOHAM_API_KEY>` to
+ * forward — the *route handler* at `app/api/soham/[...path]/route.ts` adds it.
+ * So it was a second, keyless door onto the backend: useless to attackers, but
+ * a standing invitation to "fix" it by moving the key into a rewrite, which
+ * would put the service key in the Next config instead of a server-only env
+ * var. Removed rather than left to confuse the next person.
+ */
 
 // ── Removed docs pages ────────────────────────────────────────────────────────
 // These pages described features SOHAM doesn't have. Send old links to the

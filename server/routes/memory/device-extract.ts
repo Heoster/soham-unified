@@ -35,6 +35,7 @@
  *   • run when switched off (`SOHAM_DEVICE_MEMORY_DISABLED=1`).
  */
 
+import { logger } from '../../utils/logger';
 import type { Request, Response } from 'express';
 import { getMemoryExtractionService } from '../../memory/memory-extraction-service';
 
@@ -96,6 +97,13 @@ export async function extractDeviceMemoriesHandler(req: Request, res: Response):
   } catch (error) {
     // Extraction is a convenience: a failure must never cost the user the reply
     // they already have.
+    /*
+     * The reason goes to the log, not to the browser: `details` carried internal
+     * error text (provider URLs, SQL fragments) to any caller.
+     */
+    logger.warn('[Memory] device extraction failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
     res.json({
       success: true,
       scope: 'device',
@@ -103,7 +111,6 @@ export async function extractDeviceMemoriesHandler(req: Request, res: Response):
       extracted: 0,
       memories: [],
       message: 'Device memory extraction skipped due to an error',
-      details: error instanceof Error ? error.message : 'Unknown error',
     });
   }
 }

@@ -15,6 +15,7 @@ import { requireOwnedUser } from '../../middleware/user-identity';
  */
 import type { Request, Response } from "express";
 import { getMemoryExtractionService } from "../../memory/memory-extraction-service";
+import { logger } from "../../utils/logger";
 
 export async function extractMemoriesHandler(req: Request, res: Response): Promise<void> {
   try {
@@ -41,6 +42,14 @@ export async function extractMemoriesHandler(req: Request, res: Response): Promi
       message: `Extracted and stored ${count} memories`,
     });
   } catch (error) {
-    res.json({ success: true, extracted: 0, memories: [], message: "Memory extraction skipped due to error", details: error instanceof Error ? error.message : "Unknown error" });
+    /*
+     * The client is told what happened to the *call*, not what broke inside.
+     * `details: error.message` put internal strings — table names, provider
+     * URLs, SQL fragments — into a response any signed-in user can read.
+     */
+    logger.warn('[Memory] extraction failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    res.json({ success: true, extracted: 0, memories: [], message: "Memory extraction skipped due to error" });
   }
 }
