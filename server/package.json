@@ -1,7 +1,7 @@
 {
   "name": "soham-backend-server",
   "version": "1.0.0",
-  "description": "SOHAM AI Backend Server — Everything intelligent happens here",
+  "description": "SOHAM AI Backend Server \u2014 Everything intelligent happens here",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only server.ts",
@@ -34,7 +34,8 @@
     "test:access-policy": "node -r ts-node/register/transpile-only scripts/test-access-policy.ts",
     "test:limit-parity": "node -r ts-node/register/transpile-only scripts/test-limit-parity.ts",
     "test:research": "node -r ts-node/register/transpile-only scripts/test-research-workflow.ts",
-    "test:cron": "node -r ts-node/register/transpile-only scripts/test-scheduled-research.ts"
+    "test:cron": "node -r ts-node/register/transpile-only scripts/test-scheduled-research.ts",
+    "test:proxy": "node -r ts-node/register/transpile-only scripts/test-workflow-proxy.ts"
   },
   "dependencies": {
     "@renderinc/sdk": "^1.18.0",

@@ -195,11 +195,20 @@ The in-memory interval guard resets when Render spins the service down — it st
 misconfigured cron while the service is up, not deterministically across restarts;
 the idempotency key is what covers that gap.
 
-The honest limits of the free plan, and why "n8n at `/workflow`" is a subdomain
-question rather than a path question on Render, are in `n8n/README.md`: two always-on
-free web services exceed the 750 instance hours a month, 512 MB is below n8n's
-comfortable size, and an ephemeral filesystem means n8n's database must live in
-Supabase Postgres.
+**n8n is reachable at `/workflow` of this backend.** Render routes by hostname and
+the n8n editor holds a WebSocket open, so the path is served here rather than by a
+router: `server/proxy/n8n.ts` forwards `/workflow/*` to `N8N_UPSTREAM_URL` with the
+prefix passed through unstripped, streams both directions, carries the upgrade, and
+mounts before the backend's own middleware. n8n's side needs exactly three values
+(`N8N_PATH=/workflow/`, `N8N_WEBHOOK_URL=https://<this host>/workflow/`, and
+`N8N_HOST` naming this host). The trade is explicit — the backend becomes n8n's front
+door, so a sleeping backend means an unreachable editor, and a subdomain needs no
+proxy at all.
+
+The honest limits of the free plan are in `n8n/README.md`: two always-on free web
+services exceed the 750 instance hours a month, 512 MB is below n8n's comfortable
+size, and an ephemeral filesystem means n8n's database must live in Supabase
+Postgres.
 
 ---
 

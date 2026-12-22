@@ -23,17 +23,21 @@ services:
     envVars:
       - key: N8N_PORT
         value: 10000
-      # These must match the service's real hostname. If Render appended a suffix
-      # to the name above, change N8N_HOST to match it before the first deploy —
-      # n8n bakes these URLs into workflow webhook definitions.
+      # n8n is reached at <backend>/workflow, so the URLs it generates must name
+      # the BACKEND: the backend proxies /workflow here with the prefix intact
+      # (server/proxy/n8n.ts), and the backend's N8N_UPSTREAM_URL points back at
+      # this service. Change the host below if the backend's is different.
       - key: N8N_HOST
-        value: soham-n8n.onrender.com
+        value: soham-backend-dwpp.onrender.com
       - key: N8N_PROTOCOL
         value: https
+      - key: N8N_PATH
+        value: /workflow/
       - key: N8N_WEBHOOK_URL
-        value: https://soham-n8n.onrender.com/
+        value: https://soham-backend-dwpp.onrender.com/workflow/
+      # Render's edge, then the backend: two hops.
       - key: N8N_PROXY_HOPS
-        value: 1
+        value: '2'
       # ── Persistence ──────────────────────────────────────────────────────
       # Postgres outside Render: the free filesystem is wiped on every restart and
       # Render's free Postgres expires after 30 days.

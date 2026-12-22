@@ -13,48 +13,70 @@ models. n8n calls the backend like any other HTTP client.
 
 ---
 
-## Hosting it at `/workflow` — the honest answer
+## Hosting it at `/workflow`
 
-**Render routes by hostname, not by path.** A web service is reachable at
-`<name>.onrender.com`; there is no Render feature that says "serve this service
-under `/workflow` of another host". The `routes:` rewrites in a Blueprint apply to
-static sites only. So `https://soham-ai.vercel.app/workflow` is not something Render
-can give you, and neither can Vercel — the n8n editor keeps a **WebSocket** open for
-push updates, and Vercel rewrites do not proxy WebSockets, so the editor would load
-and then silently stop updating.
+This is implemented, not advised: **the backend serves n8n at `/workflow`**
+(`server/proxy/n8n.ts`). `https://<backend-host>/workflow` is the n8n editor.
 
-There are exactly two honest ways to get a path:
+Why it has to be the backend: Render routes by **hostname**, not by path. A web
+service is reachable at `<name>.onrender.com` and there is no setting that puts it
+under a path of another service — and the usual suspects cannot fill the gap, because
+the n8n editor holds a **WebSocket** open (which Vercel rewrites do not carry) and
+every URL n8n generates has to include the prefix (which path-stripping proxies
+remove). The backend is already a public, always-listening process, so it forwards
+the request instead.
 
-**1. A subdomain (recommended).** `soham-n8n.onrender.com`, or `n8n.yourdomain.com`
-pointed at it with a CNAME. One DNS record, zero path rewriting, every webhook URL
-stable forever. This is what `render.yaml` and `env.example` are set up for.
+Three values make up the contract. All three, or the editor loads and then 404s on
+every request it makes:
 
-**2. A real reverse proxy that keeps the prefix.** n8n does support a sub-path
-(`N8N_PATH=/workflow/`), but only when the proxy forwards `/workflow/...` to the
-container **without stripping the prefix**, and forwards the WebSocket upgrade:
+| Where | Variable | Value |
+| --- | --- | --- |
+| backend | `N8N_UPSTREAM_URL` | `https://soham-n8n.onrender.com` |
+| n8n | `N8N_PATH` | `/workflow/` |
+| n8n | `N8N_WEBHOOK_URL` | `https://soham-backend-dwpp.onrender.com/workflow/` |
 
+Plus, on the n8n side, `N8N_HOST` = the **backend's** host (n8n builds absolute URLs
+from it) and `N8N_PROXY_HOPS=2` (Render's edge, then the backend).
+
+What the proxy does, and why each part is load-bearing:
+
+- **Passes the prefix through unchanged.** `/workflow/rest/login` reaches n8n as
+  `/workflow/rest/login`. n8n matches that prefix itself; a proxy that strips it
+  produces an editor that renders and then fails every call it makes.
+- **Streams both ways.** No buffering, so uploads, executions output and long polling
+  behave. It is mounted before the JSON body parser, which would otherwise consume a
+  stream n8n is waiting for.
+- **Forwards the upgrade.** `/workflow/push` is where the editor's live updates
+  arrive; without it you get a canvas that never refreshes.
+- **Forwards the client address**, so n8n's login rate limiter can tell clients apart
+  instead of seeing the proxy for everyone.
+- **Mounts before the backend's own middleware** — compression (double-gzip), CSP
+  (blocks the editor's scripts), and the API key (n8n has its own login, and the path
+  is not the API).
+- **Redirects `/workflow` to `/workflow/`**, because n8n's base path is the form with
+  the slash.
+
+**The cost, plainly:** the backend is now n8n's front door. If the backend is asleep,
+n8n is unreachable; if it redeploys, the editor drops for the length of the restart.
+Two services, one of them always in the way. If that trade is wrong for you, a
+subdomain (`soham-n8n.onrender.com`, or `n8n.yourdomain.com` as a CNAME) needs no
+proxy at all — it is still a supported layout, it just is not the one this repository
+is configured for.
+
+Unset `N8N_UPSTREAM_URL` and nothing changes: `/workflow` answers `503
+N8N_PROXY_NOT_CONFIGURED` naming the variable, the boot log says the proxy is off,
+and the rest of the API is untouched.
+
+To rehearse the production layout locally, run the compose stack with the prefix set
+and point the backend at it:
+
+```bash
+cd n8n
+N8N_PATH=/workflow/ N8N_WEBHOOK_URL=http://localhost:8080/workflow/ docker compose up -d
+# then, in server/.env
+#   N8N_UPSTREAM_URL=http://localhost:5678
+cd ../server && npm run dev     # http://localhost:8080/workflow
 ```
-# Caddyfile — on your own VPS or a box in front of the container
-example.com {
-    handle /workflow/* {
-        reverse_proxy http://127.0.0.1:10000 {
-            # Caddy sends X-Forwarded-* and handles Upgrade by default.
-        }
-    }
-}
-```
-
-with `N8N_PATH=/workflow/`, `N8N_WEBHOOK_URL=https://example.com/workflow/` and
-`N8N_PROXY_HOPS=1`. Two warnings: n8n's own docs say N8N_PATH "can cause folder
-navigation issues" combined with reverse proxies, and there is an in-flight
-replacement (`N8N_BASE_PATH`) precisely because the old behaviour is fragile. If you
-use this, test the editor, the API settings page and one webhook before trusting it.
-
-If by `/workflow` you meant "keep n8n's data under `/workflow` on disk", that is
-`N8N_USER_FOLDER` — the Dockerfile uses `/data`, and on Render it does not matter
-because the filesystem is wiped anyway. See persistence below.
-
----
 
 ## The free-plan arithmetic that decides this whole thing
 

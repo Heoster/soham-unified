@@ -50,6 +50,9 @@ import { logger } from './utils/logger';
 import { requestIdMiddleware } from './middleware/request-id';
 import { securityHeadersMiddleware } from './middleware/security-headers';
 import { rateLimitMiddleware } from './middleware/rate-limit';
+import { n8nWorkflowProxy } from './proxy/n8n';
+import { attachWorkflowProxy } from './proxy/mount';
+import { workflowProxyEnabled } from './proxy/n8n';
 import { isValidBearer } from './utils/auth';
 
 // ── Route handlers ─────────────────────────────────────────────────────────────
@@ -161,6 +164,17 @@ function withTimeout(handler: express.RequestHandler, ms: number): express.Reque
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by'); // Don't advertise Express
+
+/*
+ * ── n8n at /workflow ──────────────────────────────────────────────────────────
+ * Mounted before every other middleware, and that order is the requirement, not a
+ * preference: compression would gzip what n8n already gzipped, the body parser
+ * would swallow a stream n8n is waiting for, the CSP would block the editor's own
+ * scripts, and the API key would stand in front of n8n's login. The handler calls
+ * `next()` for every path that is not `/workflow`, so nothing else changes when
+ * N8N_UPSTREAM_URL is unset.
+ */
+app.use(n8nWorkflowProxy());
 
 // ── Global middleware ──────────────────────────────────────────────────────────
 app.use(requestIdMiddleware);
@@ -511,6 +525,8 @@ process.on('unhandledRejection', (reason) => {
 
 // ── Start server ──────────────────────────────────────────────────────────────
 const server = http.createServer(app);
+// The editor's live channel arrives as an upgrade, which never reaches Express.
+attachWorkflowProxy(server);
 
 server.listen(PORT, () => {
   /*
@@ -523,6 +539,7 @@ server.listen(PORT, () => {
     port: PORT,
     env: process.env.NODE_ENV ?? 'development',
     apiKeySet: !!SOHAM_API_KEY,
+    workflowProxy: workflowProxyEnabled() ? process.env.N8N_UPSTREAM_URL : null,
     allowedOrigins: allowedOrigins.size > 0 ? [...allowedOrigins] : ['*'],
   });
 });

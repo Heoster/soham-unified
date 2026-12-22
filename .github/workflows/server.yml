@@ -145,6 +145,13 @@ jobs:
       - name: Run scheduled research trigger checks
         run: npm run test:cron
 
+      # The /workflow reverse proxy, against a real upstream and a real socket:
+      # the prefix is not stripped, the body is streamed rather than consumed, the
+      # status and cookies come back, and the editor's WebSocket upgrade survives.
+      # Every one of those fails silently in a browser when it is wrong.
+      - name: Run n8n proxy checks
+        run: npm run test:proxy
+
       # Render may omit devDependencies; postinstall must still compile.
       - name: Verify production-only install and build
         run: npm ci --omit=dev && npm run typecheck && npm run build

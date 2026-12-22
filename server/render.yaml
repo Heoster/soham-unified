@@ -101,6 +101,10 @@ services:
       # unset and the route answers 503 CRON_NOT_CONFIGURED instead of running.
       - key: CRON_SECRET
         sync: false
+      # Where /workflow forwards to. Unset means the path answers 503 and nothing
+      # else is affected; set it to the n8n service's origin to serve n8n there.
+      - key: N8N_UPSTREAM_URL
+        sync: false
 
 # ── Horizontal scaling (opt-in, do not enable blindly) ──────────────────────
 # Render does NOT load-balance on the free plan. To scale to multiple
