@@ -64,6 +64,7 @@ import {
   getResearchHandler,
   cancelResearchHandler,
 } from './routes/research';
+import { startScheduledResearchHandler, getScheduledResearchHandler } from './routes/jobs';
 import { playVideoHandler } from './routes/ai/play-video';
 import { solveHandler } from './routes/ai/solve';
 import { summarizeHandler } from './routes/ai/summarize';
@@ -319,6 +320,16 @@ app.post  ('/api/research',          withTimeout(startResearchHandler,      20_0
 app.get   ('/api/research/:handle',  withTimeout(getResearchHandler,        20_000));
 app.delete('/api/research/:handle',  withTimeout(cancelResearchHandler,     20_000));
 
+/*
+ * The scheduler-facing side: an external cron (cron-job.org, a GitHub Action, n8n)
+ * makes one plain HTTP request on a schedule and this starts a run. Two credentials
+ * — the API key every client has, plus `CRON_SECRET` — and a minimum interval per
+ * topic so a cron someone configured for every minute cannot spend real money every
+ * minute.
+ */
+app.post  ('/api/jobs/research-digest',        withTimeout(startScheduledResearchHandler, 20_000));
+app.get   ('/api/jobs/research-digest/:runId', withTimeout(getScheduledResearchHandler,   20_000));
+
 // ── Image Generation ──────────────────────────────────────────────────────────
 app.post('/api/image/generate',    withTimeout(generateImageHandler,   90_000));
 app.post('/api/image/generate-cf', withTimeout(generateImageCFHandler, 90_000));
@@ -395,6 +406,7 @@ const knownPaths = new Set([
   '/api/memory/knowledge/suggestion',
   '/api/documents', '/api/documents/upload', '/api/documents/:id',
   '/api/research',
+  '/api/jobs/research-digest',
 ]);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -427,6 +439,8 @@ app.use((req: Request, res: Response) => {
       'POST /api/research',
       'GET  /api/research/:handle',
       'DELETE /api/research/:handle',
+      'POST /api/jobs/research-digest',
+      'GET  /api/jobs/research-digest/:runId',
       'POST /api/ai/play-video',
       'POST /api/ai/solve',
       'POST /api/ai/summarize',

@@ -97,6 +97,10 @@ services:
         sync: false
       - key: WORKFLOW_SERVICE_TOKEN
         sync: false
+      # External-scheduler credential for POST /api/jobs/research-digest. Leave it
+      # unset and the route answers 503 CRON_NOT_CONFIGURED instead of running.
+      - key: CRON_SECRET
+        sync: false
 
 # ── Horizontal scaling (opt-in, do not enable blindly) ──────────────────────
 # Render does NOT load-balance on the free plan. To scale to multiple

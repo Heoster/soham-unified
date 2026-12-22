@@ -138,6 +138,13 @@ jobs:
       - name: Run research workflow plane checks
         run: npm run test:research
 
+      # The scheduler-facing route. A cron is a machine nobody watches: what is
+      # pinned here is the refusal path — no secret, wrong secret, a repeated topic
+      # inside the interval — and that a retry inside one window carries the same
+      # idempotency key instead of starting a second paid run.
+      - name: Run scheduled research trigger checks
+        run: npm run test:cron
+
       # Render may omit devDependencies; postinstall must still compile.
       - name: Verify production-only install and build
         run: npm ci --omit=dev && npm run typecheck && npm run build

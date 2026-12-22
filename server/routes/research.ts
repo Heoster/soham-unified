@@ -57,8 +57,19 @@ const POLL_AFTER_QUEUED_MS = 2_000;
 
 let cachedClient: ResearchClient | null = null;
 
-/** Built once; tests build their own with a fake runner. */
-function client(): ResearchClient {
+/** Test-only override, set through `__setResearchClientForTests`. */
+let injectedClient: ResearchClient | null = null;
+
+/**
+ * One research client for the whole process.
+ *
+ * Shared with `routes/jobs.ts`: the cron trigger starts the same kind of run, and a
+ * second memoised client would read a second configuration and drift.
+ */
+export function getResearchClient(): ResearchClient {
+  const injected = injectedClient;
+  if (injected) return injected;
+
   const existing = cachedClient;
   if (existing) return existing;
 
@@ -70,7 +81,16 @@ function client(): ResearchClient {
 /** Test hook: drop the memoised client so the next call re-reads the environment. */
 export function __resetResearchClientForTests(): void {
   cachedClient = null;
+  injectedClient = null;
 }
+
+/** Test hook: drive the routes with a fake runner instead of Render. */
+export function __setResearchClientForTests(client: ResearchClient | null): void {
+  injectedClient = client;
+  cachedClient = null;
+}
+
+const client = getResearchClient;
 
 function requireIdentity(req: Request, res: Response): string | null {
   const uid = req.verifiedUserId;

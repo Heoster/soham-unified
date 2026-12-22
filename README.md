@@ -24,6 +24,7 @@ Free-tier notes:
 soham-unified/
 ├── README.md               ← this file
 ├── workflows/              ← Render Workflows service: deep research jobs (own package)
+├── n8n/                    ← self-hosted n8n: scheduled automations, cron wiring
 ├── server/                 ← SOHAM backend (Express + TypeScript)
 │   ├── adapters/           ← provider clients (Google, OpenRouter, Groq, Cloudflare)
 │   ├── core/               ← agent orchestrator and planner loop
@@ -116,6 +117,8 @@ Live-data behavior is deliberately conservative (`docs/LIVE_DATA_RESILIENCE.md`)
 | POST | `/api/ai/search` | Tiered web search with synthesis and citations (`sourcesOnly: true` skips synthesis) |
 | POST | `/api/ai/read-page` | Readable text of one URL, through the SSRF-guarded reader |
 | GET/POST | `/api/research`, `/api/research/:handle` | Deep research runs on the workflow service (signed-in only) |
+| POST | `/api/jobs/research-digest` | Scheduler-facing research trigger (`x-cron-secret` + API key, interval-guarded, idempotent) |
+| GET | `/api/jobs/research-digest/:runId` | Read a scheduled run back without a signed-in account |
 | POST | `/api/ai/play-video` | YouTube play resolver returning embed/watch URLs |
 | POST | `/api/ai/solve`, `/summarize`, `/translate`, `/quiz`, `/recipe`, `/joke`, `/dictionary`, `/fact-check`, `/sentiment`, `/grammar`, `/classify` | Skill tools |
 | POST | `/api/ai/pdf-analyzer`, `/api/ai/image-solver` | Multimodal PDF/image analysis |
@@ -138,7 +141,7 @@ npm run dev                 # http://localhost:8080
 npm run build && npm start
 ```
 
-Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
+Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, `test:cron` (the scheduled-research trigger), and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
 
 ---
 
@@ -160,6 +163,43 @@ GET    /api/research            → is this deployment wired for research, and w
 Cost, honestly: **there is no free Render Workflows tier.** Flex bills $0.20/CPU-hour and $0.05/GB-hour for active seconds only, and suspended runs are free, so a run that spends its time waiting on searches and model calls costs a fraction of a cent in compute — the model and search calls are the real cost, which is why the depth budgets cap them (`quick` 5 model calls, `deep` 14). Deployment steps, the local runner and the limits are in `workflows/README.md`.
 
 Without `RENDER_API_KEY` and `RESEARCH_WORKFLOW_SLUG` on the backend, `POST /api/research` answers `501 RESEARCH_NOT_CONFIGURED` naming the missing variable, and `POST /api/ai/search` remains the honest shallow option.
+
+---
+
+## Scheduling automations (`n8n/`)
+
+`n8n/` holds a Dockerised n8n Community instance — a visual workflow editor for the
+"when this happens, do that" jobs that would otherwise be one-off scripts: a daily
+digest, a webhook that fans out to three APIs, a Slack post when a research run finds
+something.
+
+It is deliberately separate from `workflows/`. That service does the research and
+owns the durability of a run; n8n only decides *when* to start one and *where the
+result goes*, calling the backend over HTTPS like any other client.
+
+**Scheduled research needs no n8n at all.** `POST /api/jobs/research-digest` is a
+plain, guarded HTTP trigger for an external scheduler — cron-job.org, a GitHub Action,
+a laptop crontab, or n8n if you already run it:
+
+```
+POST /api/jobs/research-digest          Authorization: Bearer <SOHAM_API_KEY>
+     { "topic": "...", "depth": "standard" }   x-cron-secret: <CRON_SECRET>
+→ 202 { runId, state, statusUrl }        → 429 CRON_TOO_FREQUENT (per-topic interval)
+```
+
+Two credentials on purpose: the API key is held by every client and must not, by
+itself, be enough to start paid runs on a schedule. A topic cannot be started twice
+inside `RESEARCH_CRON_MIN_INTERVAL_MINUTES` (default 60), and a retry inside one
+window carries the same idempotency key, so a cron that fires twice starts one run.
+The in-memory interval guard resets when Render spins the service down — it stops a
+misconfigured cron while the service is up, not deterministically across restarts;
+the idempotency key is what covers that gap.
+
+The honest limits of the free plan, and why "n8n at `/workflow`" is a subdomain
+question rather than a path question on Render, are in `n8n/README.md`: two always-on
+free web services exceed the 750 instance hours a month, 512 MB is below n8n's
+comfortable size, and an ephemeral filesystem means n8n's database must live in
+Supabase Postgres.
 
 ---
 

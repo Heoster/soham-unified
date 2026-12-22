@@ -1,0 +1,80 @@
+# Render Blueprint block for n8n.
+#
+# A Docker web service, not a workflow service: n8n is an ordinary long-running
+# process that listens on a port. `plan: free` is set because that is the ask — read
+# the warning on memory in README.md before pinning anything real to it.
+services:
+  - type: web
+    name: soham-n8n
+    runtime: docker
+    # The whole repository is the blueprint; the image is built from this directory.
+    rootDir: n8n
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: free
+    # Render requires the process to bind 0.0.0.0:$PORT. The Dockerfile sets
+    # N8N_PORT=10000, which is this service's PORT below.
+    healthCheckPath: /healthz
+    # n8n's data lives in Postgres, not in the repo, so a redeploy is only worth
+    # doing when the image or the configuration changes. Deploy from the dashboard
+    # when you mean it.
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: N8N_PORT
+        value: 10000
+      # These must match the service's real hostname. If Render appended a suffix
+      # to the name above, change N8N_HOST to match it before the first deploy —
+      # n8n bakes these URLs into workflow webhook definitions.
+      - key: N8N_HOST
+        value: soham-n8n.onrender.com
+      - key: N8N_PROTOCOL
+        value: https
+      - key: N8N_WEBHOOK_URL
+        value: https://soham-n8n.onrender.com/
+      - key: N8N_PROXY_HOPS
+        value: 1
+      # ── Persistence ──────────────────────────────────────────────────────
+      # Postgres outside Render: the free filesystem is wiped on every restart and
+      # Render's free Postgres expires after 30 days.
+      - key: DB_TYPE
+        value: postgresdb
+      - key: DB_POSTGRESDB_HOST
+        sync: false
+      - key: DB_POSTGRESDB_PORT
+        value: 5432
+      - key: DB_POSTGRESDB_DATABASE
+        sync: false
+      - key: DB_POSTGRESDB_USER
+        sync: false
+      - key: DB_POSTGRESDB_PASSWORD
+        sync: false
+      - key: DB_POSTGRESDB_SCHEMA
+        value: n8n
+      - key: DB_POSTGRESDB_SSL_ENABLED
+        value: true
+      - key: DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED
+        value: false
+      # Rotating this after the fact makes every stored credential undecryptable.
+      - key: N8N_ENCRYPTION_KEY
+        sync: false
+      # ── 512 MB ───────────────────────────────────────────────────────────
+      - key: N8N_RUNNERS_ENABLED
+        value: false
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
+      - key: EXECUTIONS_DATA_PRUNE
+        value: true
+      - key: EXECUTIONS_DATA_MAX_AGE
+        value: 168
+      - key: N8N_DIAGNOSTICS_ENABLED
+        value: false
+      # ── Security and locale ──────────────────────────────────────────────
+      - key: N8N_SECURE_COOKIE
+        value: true
+      - key: N8N_BLOCK_ENV_ACCESS_IN_NODE
+        value: true
+      - key: GENERIC_TIMEZONE
+        value: Asia/Kolkata
+      - key: TZ
+        value: Asia/Kolkata
