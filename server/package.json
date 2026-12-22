@@ -35,7 +35,7 @@
     "test:limit-parity": "node -r ts-node/register/transpile-only scripts/test-limit-parity.ts",
     "test:research": "node -r ts-node/register/transpile-only scripts/test-research-workflow.ts",
     "test:cron": "node -r ts-node/register/transpile-only scripts/test-scheduled-research.ts",
-    "test:proxy": "node -r ts-node/register/transpile-only scripts/test-workflow-proxy.ts"
+    "test:n8n": "node -r ts-node/register/transpile-only scripts/test-n8n-client.ts"
   },
   "dependencies": {
     "@renderinc/sdk": "^1.18.0",

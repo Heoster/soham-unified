@@ -145,12 +145,12 @@ jobs:
       - name: Run scheduled research trigger checks
         run: npm run test:cron
 
-      # The /workflow reverse proxy, against a real upstream and a real socket:
-      # the prefix is not stripped, the body is streamed rather than consumed, the
-      # status and cookies come back, and the editor's WebSocket upgrade survives.
-      # Every one of those fails silently in a browser when it is wrong.
-      - name: Run n8n proxy checks
-        run: npm run test:proxy
+      # The outbound half: the backend calling n8n's own service. Pinned here are
+      # the URL it builds (base already carries n8n's /workflow prefix), the refusal
+      # of a webhook path that is not one segment, and the difference between "no
+      # n8n here" (503) and "n8n is set and down" (502).
+      - name: Run n8n client checks
+        run: npm run test:n8n
 
       # Render may omit devDependencies; postinstall must still compile.
       - name: Verify production-only install and build
