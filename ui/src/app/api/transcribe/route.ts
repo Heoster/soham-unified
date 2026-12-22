@@ -6,16 +6,30 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { requireUser } from '@/lib/api-auth';
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || process.env.SERVER_URL || 'http://localhost:8080';
 const SOHAM_API_KEY = process.env.SOHAM_API_KEY;
 
-const backendHeaders = {
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${SOHAM_API_KEY}`,
-};
+function backendHeaders(userToken?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${SOHAM_API_KEY}`,
+  };
+  // Whose allowance this is, as well as which application is calling.
+  if (userToken) headers['X-User-Token'] = userToken;
+  return headers;
+}
 
 export async function POST(request: NextRequest) {
+  /*
+   * Sign-in required. This route spends the deployment's speech budget and
+   * accepts audio uploads; anonymous access to it was a free transcription
+   * service attached to someone else's API key.
+   */
+  const user = await requireUser(request);
+  if (user instanceof NextResponse) return user;
+
   try {
     const contentType = request.headers.get('content-type') || '';
 
@@ -64,7 +78,7 @@ export async function POST(request: NextRequest) {
 
     const upstream = await fetch(`${SERVER_URL}/api/voice/transcribe`, {
       method: 'POST',
-      headers: backendHeaders,
+      headers: backendHeaders(user.token),
       body: JSON.stringify({ audioBase64, mimeType, language }),
     });
 

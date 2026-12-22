@@ -1,4 +1,5 @@
 import { userIdentityMiddleware, logIdentityConfig } from './middleware/user-identity';
+import { accessPolicyMiddleware } from './middleware/access-policy';
 import { whoamiHandler } from './routes/whoami';
 /**
  * SOHAM Backend Server — Production Entry Point
@@ -205,7 +206,16 @@ app.use((req, _res, next) => {
 
 // ── Auth middleware ────────────────────────────────────────────────────────────
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-  if (req.path === '/health' || req.path === '/health/' || req.path.startsWith('/health/')) return next();
+  /*
+   * Only the cheap liveness probes are public.
+   *
+   * `/api/health` answers a plain "ok" and `/live` / `/ready` answer whether this
+   * process can serve at all — an uptime monitor needs those and they disclose
+   * nothing. `/health/services` is different: it names every provider, whether
+   * its key is configured, and which are failing. That is a free inventory of
+   * the deployment for anyone who asks, so it belongs behind the service key.
+   */
+  if (req.path === '/health' || req.path === '/health/' || req.path === '/health/live' || req.path === '/health/ready') return next();
 
   const authHeader = req.headers.authorization;
   if (!isValidBearer(authHeader)) {
@@ -229,6 +239,12 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
 app.use('/api', rateLimitMiddleware);
 // Signed user identity is independent of the shared service API key.
 app.use('/api', userIdentityMiddleware());
+/*
+ * After identity, before any handler: identity-only routes are refused, and the
+ * metered ones are counted against the caller — a daily allowance per IP while
+ * anonymous, a per-minute allowance per account once signed in.
+ */
+app.use('/api', accessPolicyMiddleware());
 
 // ── Root ───────────────────────────────────────────────────────────────────────
 app.get('/', (_req, res) => {

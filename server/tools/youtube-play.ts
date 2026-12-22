@@ -31,6 +31,7 @@
 import { logger } from '../utils/logger';
 import { firecrawlMarkdown } from './firecrawl';
 import { stripInjectedContext } from '../utils/clean-message';
+import { checkOutboundUrl, readTextCapped } from './url-safety';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -494,6 +495,14 @@ async function fetchJinaReaderMarkdown(url: string): Promise<string> {
   };
   if (key) headers.Authorization = `Bearer ${key}`;
 
+  /*
+   * Validate before delegating. The URL here is built from a search query, but
+   * the same reader is used for user-pasted links elsewhere; keeping the check
+   * at the fetch means no call path can skip it.
+   */
+  const verdict = await checkOutboundUrl(url);
+  if (!verdict.ok) throw new Error(`Refused to read: ${verdict.message}`);
+
   const response = await fetch(`https://r.jina.ai/${url}`, {
     method: 'GET',
     headers,
@@ -502,7 +511,8 @@ async function fetchJinaReaderMarkdown(url: string): Promise<string> {
   if (!response.ok) {
     throw new Error(`Jina Reader HTTP ${response.status}`);
   }
-  const body = await response.text();
+  // A search page is never megabytes; the cap keeps a hostile one from being.
+  const body = await readTextCapped(response, 600_000);
   if (!body || body.trim().length < 40) {
     throw new Error('Jina Reader returned an empty page');
   }

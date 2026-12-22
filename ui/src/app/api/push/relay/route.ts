@@ -1,4 +1,5 @@
 import {NextResponse} from 'next/server';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limiter';
 
 /**
  * POST /api/push/relay
@@ -110,7 +111,23 @@ export function GET(request: Request) {
   });
 }
 
+/*
+ * Rate limited per address: the endpoint is intentionally unauthenticated (see
+ * the note below), which makes it the one place a stranger can put words in a
+ * browser's notification stream. A limit does not stop a determined sender, but
+ * it stops a loop.
+ */
+const PUSH_LIMIT = { limit: 10, windowMs: 60_000, prefix: 'push-relay' } as const;
+
 export async function POST(request: Request) {
+  const gate = checkRateLimit(getClientIp(request), PUSH_LIMIT);
+  if (!gate.success) {
+    return NextResponse.json(
+      {error: 'RATE_LIMITED'},
+      {status: 429, headers: {'Retry-After': String(Math.ceil(gate.retryAfterMs / 1000))}},
+    );
+  }
+
   // Parse before the "nobody listening" shortcut. A malformed request is a
   // client bug whether or not a tab happens to be connected, and answering it
   // with 200 would hide that.
@@ -131,9 +148,17 @@ export async function POST(request: Request) {
   const body = typeof (payload as {body?: unknown})?.body === 'string'
     ? ((payload as {body: string}).body).slice(0, 2000)
     : '';
-  const link = typeof (payload as {link?: unknown})?.link === 'string'
-    ? ((payload as {link: string}).link).slice(0, 500)
+  /*
+   * `link` must stay on this site.
+   *
+   * Without that check, an unauthenticated POST could put "Your session expired
+   * — sign in here" in the notification stream with a link to anywhere, which is
+   * a phishing page delivered by the app itself. Relative paths only.
+   */
+  const rawLink = typeof (payload as {link?: unknown})?.link === 'string'
+    ? (payload as {link: string}).link.trim()
     : '';
+  const link = rawLink.startsWith('/') && !rawLink.startsWith('//') ? rawLink.slice(0, 500) : '';
 
   // Deliberately no authentication: the payload is display text the same
   // browser already received from FCM, it is never stored, and it is delivered

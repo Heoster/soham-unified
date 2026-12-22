@@ -24,9 +24,12 @@
  * drift, and the backend is the only place that can verify a signature.
  */
 
+import { createHmac } from 'node:crypto';
+
 import { NextRequest } from 'next/server';
 
 import { checkRateLimit, getClientIp, LIMITS } from '@/lib/rate-limiter';
+import { requiresSignedInUser } from '@/lib/proxy-access-policy';
 
 /*
  * Read per request rather than captured at module load.
@@ -88,6 +91,80 @@ function upstreamContentType(request: NextRequest): string | null {
   return incoming;
 }
 
+/**
+ * How much body each route may carry.
+ *
+ * These are the backend's own parser limits (1 MB, and 20 MB for the three
+ * routes that take files). They are enforced *here* as well because this route
+ * used to `await request.arrayBuffer()` first: a caller could make the Vercel
+ * function hold an arbitrarily large body in memory, and only then would the
+ * backend's parser say "too large" — after the memory had been spent.
+ */
+const BODY_LIMIT_BYTES = 1_000_000;
+const HEAVY_BODY_LIMITS: Array<[prefix: string, bytes: number]> = [
+  ['ai/pdf-analyzer', 20_000_000],
+  ['ai/image-solver', 20_000_000],
+  ['image/', 20_000_000],
+];
+
+function bodyLimitFor(path: string[]): number {
+  const joined = path.join('/');
+  for (const [prefix, bytes] of HEAVY_BODY_LIMITS) {
+    if (joined.startsWith(prefix)) return bytes;
+  }
+  return BODY_LIMIT_BYTES;
+}
+
+/**
+ * Pass a body through while counting it, and abort the moment it exceeds the
+ * limit.
+ *
+ * `Content-Length` is checked first, but it is optional and a caller can lie
+ * about it, so the counting stream is the real limit. It also means a legitimate
+ * 18 MB upload streams rather than being buffered — which is what made the old
+ * proxy's memory profile depend on the client's behaviour.
+ */
+function cappedBody(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let seen = 0;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+        return;
+      }
+      seen += value.byteLength;
+      if (seen > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        controller.error(new Error('PAYLOAD_TOO_LARGE'));
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+}
+
+/**
+ * Prove to the backend whose request this is, for rate limiting.
+ *
+ * The backend used to key its limits on `req.ip`, which behind this proxy is the
+ * proxy — one bucket for every visitor in the world, so a busy minute made
+ * everyone see 429 at once. It reads `X-Client-IP` only when the value is signed
+ * with the shared service key, so this signature is what makes per-client
+ * accounting real without trusting a header the caller could set.
+ */
+function signedClientIpHeaders(ip: string, key: string): Record<string, string> {
+  if (!ip || ip === 'unknown') return {};
+  return {
+    'X-Client-IP': ip,
+    'X-Client-IP-Sig': createHmac('sha256', key).update(ip).digest('hex'),
+  };
+}
+
 function errorResponse(status: number, code: string, message: string): Response {
   return new Response(JSON.stringify({ success: false, error: code, message }), {
     status,
@@ -133,6 +210,23 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
     );
   }
 
+  /*
+   * Refuse anonymous calls to routes that need an account, before forwarding.
+   *
+   * The backend enforces the same rule (`server/middleware/access-policy.ts`);
+   * doing it here too is not duplication of the decision, it is avoiding a round
+   * trip to learn it. The message is the one the backend would have returned, so
+   * the client sees the same thing either way.
+   */
+  const userToken = request.headers.get(USER_TOKEN_HEADER);
+  if (!userToken && requiresSignedInUser(path)) {
+    return errorResponse(
+      401,
+      'AUTH_REQUIRED',
+      'Sign in to use this feature. It generates media or reaches stored data, so it needs an account.',
+    );
+  }
+
   // ── Build the upstream request ────────────────────────────────────────────
   const target = `${serverUrl()}/api/${path.join('/')}${request.nextUrl.search}`;
 
@@ -145,7 +239,6 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
    * locally would either duplicate that logic or weaken it. If it is absent the
    * backend answers 401 and the client decides what to show.
    */
-  const userToken = request.headers.get(USER_TOKEN_HEADER);
   if (userToken) headers.set(USER_TOKEN_HEADER, userToken);
 
   const sessionKey = request.headers.get(SESSION_KEY_HEADER);
@@ -164,7 +257,31 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
    */
 
   const method = request.method.toUpperCase();
-  const body = BODYLESS.has(method) ? undefined : await request.arrayBuffer();
+
+  // The caller's address, vouched for with a signature the backend can check.
+  for (const [name, value] of Object.entries(signedClientIpHeaders(getClientIp(request), key))) {
+    headers.set(name, value);
+  }
+
+  /*
+   * Reject an oversized body on its own say-so, then stream it with a hard cap.
+   *
+   * The `Content-Length` check gives an honest 413 without spending bandwidth on
+   * a request that cannot be accepted; the counting stream is the enforcement,
+   * because the header is optional and a client can understate it.
+   */
+  const maxBodyBytes = bodyLimitFor(path);
+  const declared = Number(request.headers.get('content-length') ?? '');
+  if (Number.isFinite(declared) && declared > maxBodyBytes) {
+    return errorResponse(
+      413,
+      'PAYLOAD_TOO_LARGE',
+      `That request body is larger than the ${Math.round(maxBodyBytes / 1_000_000)} MB this route accepts.`,
+    );
+  }
+
+  const hasBody = !BODYLESS.has(method) && request.body !== null;
+  const body = hasBody ? cappedBody(request.body as ReadableStream<Uint8Array>, maxBodyBytes) : undefined;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -178,7 +295,7 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
     const upstream = await fetch(target, {
       method,
       headers,
-      body: body && body.byteLength > 0 ? body : undefined,
+      body,
       signal: controller.signal,
       // @ts-expect-error — Node's fetch needs this for a streamed request body.
       duplex: 'half',

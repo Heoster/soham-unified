@@ -658,6 +658,19 @@ async function webReadTool(query: string, history: ConversationTurnLike[] = []):
   }
   const { readWebPage } = await import('./page-reader');
   const page = await readWebPage(url, 1800);
+  if (page.refusal) {
+    /*
+     * A refused target is not an unreachable page, and saying "unreachable"
+     * would invite the model to retry it or, worse, to answer from memory as if
+     * the page had been read. The refusal sentence is written for exactly this.
+     */
+    return {
+      tool: 'web_read',
+      query: url,
+      ok: false,
+      output: `Refused to read ${url} — ${page.refusal.message} Do not fetch it another way and do not invent its contents.`,
+    };
+  }
   if (!page.text) {
     console.warn('[WebRead] page unreadable — Jina and Firecrawl both failed', url.slice(0, 200));
     return { tool: 'web_read', query: url, ok: false, output: `Could not read ${url} — the page is unreachable or blocked. Never invent its contents.`, sources: [{ title: url, url }] };

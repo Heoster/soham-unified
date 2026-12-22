@@ -35,6 +35,7 @@
  */
 
 import type {MessageAttachment} from '@/lib/types';
+import { authedFetch } from '@/lib/client-authed-fetch';
 
 /** The vision route's own cap. Anything larger is rejected before it is sent. */
 export const MAX_VISION_BYTES = 5 * 1024 * 1024;
@@ -98,7 +99,7 @@ export async function readImage(
   signal?: AbortSignal,
 ): Promise<ImageReading | {error: string}> {
   try {
-    const response = await fetch('/api/ai/image-solver', {
+    const response = await authedFetch('/api/ai/image-solver', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({

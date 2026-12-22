@@ -1,0 +1,59 @@
+{
+  "$comment": [
+    "The one place the rate and access policy is written down.",
+    "",
+    "Nothing imports this at runtime \u2014 the proxy and the backend each keep inline",
+    "constants so a hot path does not read a file \u2014 and that is exactly why this",
+    "file exists: `server/scripts/test-limit-parity.ts` and",
+    "`ui/src/lib/rate-limit-parity.test.ts` both read it and fail CI when either",
+    "side drifts. Before it, the same chat limit was 30 in the proxy, 20 in the",
+    "backend and '60' in a doc comment, and nobody could say which was true.",
+    "",
+    "Numbers are requests per window per client (IP, or signed-in user).",
+    "See each key's comment in the two implementations for the reasoning."
+  ],
+  "proxy": {
+    "chat": 30,
+    "imageGen": 5,
+    "communityPost": 5,
+    "communityPostWindowMs": 600000,
+    "communityReport": 10,
+    "communityReportWindowMs": 3600000,
+    "tts": 20,
+    "transcribe": 10,
+    "webSearch": 20,
+    "videoSearch": 10,
+    "general": 60,
+    "anonymousDaily": 60
+  },
+  "backend": {
+    "chat": 20,
+    "ai": 30,
+    "image": 10,
+    "voice": 20,
+    "memory": 60,
+    "default": 60,
+    "anonymousDaily": 60,
+    "perUserPerMinute": 90
+  },
+  "identityRequired": [
+    "/image",
+    "/voice",
+    "/documents",
+    "/memory",
+    "/agent",
+    "/ai/pdf-analyzer",
+    "/ai/image-solver"
+  ],
+  "metered": [
+    "/chat",
+    "/ai",
+    "/device/memory",
+    "/voice",
+    "/image"
+  ],
+  "proxyNotes": {
+    "health": "uses the general tier (60/min) \u2014 a cheap GET must not eat the chat budget",
+    "windowsMs": "every proxy tier except communityPost/communityReport is per 60s"
+  }
+}

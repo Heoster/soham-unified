@@ -13,16 +13,29 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, getClientIp, LIMITS } from '@/lib/rate-limiter';
+import { requireUser } from '@/lib/api-auth';
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || process.env.SERVER_URL || 'http://localhost:8080';
 const SOHAM_API_KEY = process.env.SOHAM_API_KEY;
 
-const backendHeaders = {
-  'Content-Type': 'application/json',
-  'Authorization': `Bearer ${SOHAM_API_KEY}`,
-};
+function backendHeaders(userToken?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${SOHAM_API_KEY}`,
+  };
+  if (userToken) headers['X-User-Token'] = userToken;
+  return headers;
+}
 
 export async function POST(request: NextRequest) {
+  /*
+   * Sign-in required. This route spends the deployment's speech budget and
+   * accepts audio uploads; anonymous access to it was a free transcription
+   * service attached to someone else's API key.
+   */
+  const user = await requireUser(request);
+  if (user instanceof NextResponse) return user;
+
   // Rate limit: 5 image generations per minute per IP
   const ip = getClientIp(request);
   const rl = checkRateLimit(ip, LIMITS.imageGen);
@@ -35,7 +48,15 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { prompt, userId, style } = body;
+    const { prompt, style } = body;
+    /*
+     * The owner is the verified uid, not the `userId` in the body.
+     *
+     * That field used to be forwarded as-is, so an anonymous caller could pass
+     * anyone's id and have the image attributed to them. It is accepted for
+     * backwards compatibility but never trusted.
+     */
+    const userId = user.uid;
 
     if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
       return NextResponse.json({ success: false, error: 'Prompt is required' }, { status: 400 });
@@ -47,7 +68,7 @@ export async function POST(request: NextRequest) {
 
     const upstream = await fetch(`${SERVER_URL}/api/image/generate`, {
       method: 'POST',
-      headers: backendHeaders,
+      headers: backendHeaders(user.token),
       body: JSON.stringify({ prompt: prompt.trim(), userId, style }),
     });
 

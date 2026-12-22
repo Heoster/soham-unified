@@ -10,6 +10,7 @@
  */
 
 import { firecrawlScrape } from './firecrawl';
+import { checkOutboundUrl, readTextCapped, type UrlRefusal } from './url-safety';
 
 const JINA_ACCEPT_TEXT = 'text/plain';
 
@@ -29,8 +30,8 @@ export async function readWithJina(url: string): Promise<string> {
     signal: AbortSignal.timeout(9000),
   });
   if (!res.ok) return '';
-  const text = await res.text();
-  return text.trim();
+  // Capped: a hostile "page" must not be able to make us buffer a gigabyte.
+  return (await readTextCapped(res, 400_000)).trim();
 }
 
 /**
@@ -45,12 +46,34 @@ export async function readWithFirecrawl(url: string): Promise<string> {
   return result.markdown;
 }
 
+export interface PageReadResult {
+  text: string;
+  via?: 'jina' | 'firecrawl';
+  /**
+   * Set when the URL was refused before any reader was asked to fetch it —
+   * private host, metadata endpoint, `file://`. The caller shows this sentence
+   * instead of "unreachable", because the two are not the same failure.
+   */
+  refusal?: UrlRefusal;
+}
+
 /**
  * Read a single page. Returns the text plus which reader succeeded,
  * or an empty string when every reader fails (never throws).
+ *
+ * The URL is validated *before* it is handed to Jina or Firecrawl: those
+ * services fetch from their own network, and letting them fetch
+ * `http://169.254.169.254/` turns a reading feature into an SSRF proxy run with
+ * our key. See `tools/url-safety.ts` for the full reasoning.
  */
-export async function readWebPage(url: string, maxChars = 1800): Promise<{ text: string; via?: 'jina' | 'firecrawl' }> {
+export async function readWebPage(url: string, maxChars = 1800): Promise<PageReadResult> {
   if (!/^https?:\/\//i.test(url)) return { text: '' };
+
+  const verdict = await checkOutboundUrl(url);
+  if (!verdict.ok) {
+    console.warn('[PageReader] refused URL', verdict.code);
+    return { text: '', refusal: verdict };
+  }
   // Jina Reader for YouTube URLs — reader pages are markdown-friendly
   try {
     const viaJina = capText(await readWithJina(url), maxChars);
@@ -67,7 +90,10 @@ export async function readWebPage(url: string, maxChars = 1800): Promise<{ text:
  * Read the top N URLs in parallel. Never throws; failures are omitted.
  */
 export async function readTopPages(urls: string[], topN = 2, maxChars = 1500): Promise<Array<{ url: string; text: string; via?: 'jina' | 'firecrawl' }>> {
-  const picked = urls.filter(u => /^https?:\/\//i.test(u)).slice(0, topN);
+  const candidates = urls.filter(u => /^https?:\/\//i.test(u));
+  // Validate first so a refused result does not consume one of the slots.
+  const verdicts = await Promise.all(candidates.map(u => checkOutboundUrl(u)));
+  const picked = candidates.filter((_, i) => verdicts[i].ok).slice(0, topN);
   const results = await Promise.allSettled(picked.map(u => readWebPage(u, maxChars)));
   return results
     .map((r, i) => ({ url: picked[i], ...(r.status === 'fulfilled' ? r.value : { text: '' }) }))

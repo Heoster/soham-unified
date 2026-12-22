@@ -20,6 +20,7 @@
  */
 
 import { logger } from '../utils/logger';
+import { checkOutboundUrl } from './url-safety';
 
 /** Newest first. Negotiation walks this list once per process. */
 const VERSIONS = ['2', '1'] as const;
@@ -97,6 +98,17 @@ async function attempt(
  * caller down with it.
  */
 export async function firecrawlScrape(url: string, options: FirecrawlOptions = {}): Promise<FirecrawlResult> {
+  /*
+   * The target is checked here as well as in the reader, because this function
+   * is called directly by YouTube playback with a URL built from user input.
+   * Firecrawl fetches from its own network, so handing it a private address
+   * would use a paid third party as our SSRF proxy.
+   */
+  const verdict = await checkOutboundUrl(url);
+  if (!verdict.ok) {
+    return { ok: false, markdown: '', error: `Refused: ${verdict.message}` };
+  }
+
   const key = process.env.FIRECRAWL_API_KEY?.trim();
   if (!key) return { ok: false, markdown: '', error: 'FIRECRAWL_API_KEY is not configured' };
 

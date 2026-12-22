@@ -5,8 +5,17 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getStorageService } from '@/lib/local-storage-service';
+import { requireUser } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
+  /*
+   * Sign-in required: this route spends the deployment's provider budget on
+   * behalf of the caller, so an anonymous request is refused here rather than
+   * after a model has been called.
+   */
+  const user = await requireUser(request);
+  if (user instanceof NextResponse) return user;
+
   try {
     // Check content type
     const contentType = request.headers.get('content-type');

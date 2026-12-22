@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { ImageIcon, X, Loader2, Upload, Scan, Calculator, FileSearch, Wand2, Eye } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { authedFetch } from '@/lib/client-authed-fetch';
 
 interface ImageUploadProps {
   userId: string;
@@ -117,7 +118,7 @@ export function ImageUpload({ userId, onImageUploaded, onCancel }: ImageUploadPr
       formData.append('userId', userId);
       formData.append('autoDelete', 'true');
 
-      const response = await fetch('/api/upload-image', { method: 'POST', body: formData });
+      const response = await authedFetch('/api/upload-image', { method: 'POST', body: formData });
       const data = await response.json();
 
       if (!data.success) throw new Error(data.error || 'Upload failed');

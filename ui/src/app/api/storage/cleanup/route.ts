@@ -5,22 +5,24 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getStorageService } from '@/lib/local-storage-service';
+import { requireOperatorToken } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
+  /*
+   * Operational endpoint, server-to-server only.
+   *
+   * It used to fall back to the literal string 'cleanup-secret-token' when
+   * `STORAGE_CLEANUP_TOKEN` was unset — a password printed in the source of a
+   * public repository. Unset now means *disabled* (503), and the comparison is
+   * constant-time.
+   */
+  const refusal = requireOperatorToken(request, 'STORAGE_CLEANUP_TOKEN');
+  if (refusal) return refusal;
+
   try {
-    // Verify authorization (optional - add your own auth logic)
-    const authHeader = request.headers.get('authorization');
-    const expectedToken = process.env.STORAGE_CLEANUP_TOKEN || 'cleanup-secret-token';
-    
-    if (authHeader !== `Bearer ${expectedToken}`) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      );
-    }
 
     // Get max age from query params (default: 24 hours)
     const { searchParams } = new URL(request.url);
