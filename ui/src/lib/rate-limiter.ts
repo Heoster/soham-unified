@@ -83,14 +83,55 @@ export function checkRateLimit(
  * Extract the real client IP from a Next.js request.
  * Handles Vercel, Cloudflare, and direct connections.
  */
+/**
+ * The client's IP, from the one header the platform actually sets.
+ *
+ * ── Why this is not a one-liner ──────────────────────────────────────────────
+ *
+ * It used to be: `cf-connecting-ip` → `x-real-ip` → first entry of
+ * `x-forwarded-for`. All three are readable from a normal request, and on Vercel
+ * only the last two are written by the platform — `cf-connecting-ip` is a
+ * Cloudflare header that nothing on Vercel validates, so a client could send
+ * `cf-connecting-ip: <random>` on every request and get a fresh rate-limit
+ * bucket each time. That is a full bypass of a limit that protects paid model
+ * calls, not a cosmetic bug.
+ *
+ * The rule now: trust only headers the edge is known to overwrite, prefer the
+ * most specific one, and take the *last* `x-forwarded-for` hop — the one appended
+ * by the proxy in front of us — rather than the first, which is whatever the
+ * client typed.
+ *
+ * If this is ever fronted by Cloudflare, set `TRUST_CF_HEADERS=1`; then (and only
+ * then) `cf-connecting-ip` wins, because Cloudflare does overwrite it.
+ */
 export function getClientIp(request: Request): string {
   const headers = request instanceof Request ? request.headers : (request as any).headers;
-  return (
-    headers.get?.('cf-connecting-ip') ??
-    headers.get?.('x-real-ip') ??
-    headers.get?.('x-forwarded-for')?.split(',')[0]?.trim() ??
-    'unknown'
-  );
+  const read = (name: string): string | undefined => headers.get?.(name)?.split(',')[0]?.trim() || undefined;
+
+  const trustedCloudflare = process.env.TRUST_CF_HEADERS === '1';
+  if (trustedCloudflare) {
+    const cf = read('cf-connecting-ip');
+    if (cf) return cf;
+  }
+
+  // Vercel writes this one; it is not settable by the browser.
+  const vercel = read('x-vercel-forwarded-for');
+  if (vercel) return vercel;
+
+  const real = read('x-real-ip');
+  if (real) return real;
+
+  /*
+   * The last hop, not the first: a client can prepend anything to this list, but
+   * the proxy in front of us appends the address it actually saw.
+   */
+  const forwarded = headers.get?.('x-forwarded-for') as string | null | undefined;
+  if (forwarded) {
+    const hops = forwarded.split(',').map(hop => hop.trim()).filter(Boolean);
+    if (hops.length > 0) return hops[hops.length - 1];
+  }
+
+  return 'unknown';
 }
 
 // Pre-configured limiters for common use cases

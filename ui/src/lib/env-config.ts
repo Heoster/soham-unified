@@ -78,8 +78,17 @@ export const env = {
   },
 
   // Optional services
+  /*
+   * Only values that are *meant* to be public live under `NEXT_PUBLIC_*`.
+   *
+   * `NEXT_PUBLIC_ELEVENLABS_API_KEY` used to be read here. Nothing consumed it,
+   * but the name is the problem: `NEXT_PUBLIC_` is inlined into the browser
+   * bundle at build time, so the day someone sets it, a billable provider key
+   * ships to every visitor. ElevenLabs is called server-side (if at all), so the
+   * value belongs in `ELEVENLABS_API_KEY` and never in this file. A guard test
+   * (`public-env-secrets.test.ts`) fails the build if that shape returns.
+   */
   optional: {
-    elevenlabs: process.env.NEXT_PUBLIC_ELEVENLABS_API_KEY || '',
     recaptcha: process.env.NEXT_PUBLIC_RECAPTCHA_V3_SITE_KEY || '',
   },
 
