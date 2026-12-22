@@ -29,7 +29,10 @@
     "test:token-fallback": "node -r ts-node/register/transpile-only scripts/test-token-fallback.ts",
     "test:grounding": "node -r ts-node/register/transpile-only scripts/test-grounding.ts",
     "test:device-memory": "node -r ts-node/register/transpile-only scripts/test-device-memory.ts",
-    "test:identity": "node -r ts-node/register/transpile-only scripts/test-user-identity.ts"
+    "test:identity": "node -r ts-node/register/transpile-only scripts/test-user-identity.ts",
+    "test:url-safety": "node -r ts-node/register/transpile-only scripts/test-url-safety.ts",
+    "test:access-policy": "node -r ts-node/register/transpile-only scripts/test-access-policy.ts",
+    "test:limit-parity": "node -r ts-node/register/transpile-only scripts/test-limit-parity.ts"
   },
   "dependencies": {
     "@types/compression": "^1.8.1",

@@ -11,6 +11,23 @@
 import { NextRequest } from 'next/server';
 import { checkRateLimit, getClientIp, LIMITS } from '@/lib/rate-limiter';
 
+/*
+ * Forward the user's identity to the backend.
+ *
+ * This route is a thin proxy, and until now it dropped `X-User-Token` — so a
+ * signed-in visitor arrived at the backend looking anonymous, which costs them
+ * their memory, their per-account allowance and (on private routes) the request
+ * itself. The header is only ever forwarded, never interpreted here: the backend
+ * verifies the signature.
+ */
+function withUserToken(request: Request | undefined, headers: Record<string, string>): Record<string, string> {
+  // `undefined` for an OPTIONS preflight, which carries no identity to forward.
+  const token = request?.headers.get('x-user-token');
+  if (token) headers['X-User-Token'] = token;
+  return headers;
+}
+
+
 const SERVER_URL =
   process.env.NEXT_PUBLIC_SERVER_URL ||
   process.env.SERVER_URL ||
@@ -23,11 +40,11 @@ export const dynamic = 'force-dynamic'; // never cache this route
 export async function OPTIONS() {
   return new Response(null, {
     status: 204,
-    headers: {
+    headers: withUserToken(undefined, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    },
+    }),
   });
 }
 
@@ -40,10 +57,10 @@ export async function POST(request: NextRequest) {
       `data: ${JSON.stringify({ type: 'error', text: 'Too many requests. Please wait a moment.' })}\n\n`,
       {
         status: 429,
-        headers: {
+        headers: withUserToken(request, {
           'Content-Type': 'text/event-stream',
           'Retry-After': String(Math.ceil(rl.retryAfterMs / 1000)),
-        },
+        }),
       }
     );
   }
@@ -55,7 +72,7 @@ export async function POST(request: NextRequest) {
   } catch {
     return new Response(
       `data: ${JSON.stringify({ type: 'error', text: 'Invalid JSON in request body.' })}\n\n`,
-      { status: 400, headers: { 'Content-Type': 'text/event-stream' } }
+      { status: 400, headers: withUserToken(request, { 'Content-Type': 'text/event-stream' }) }
     );
   }
 

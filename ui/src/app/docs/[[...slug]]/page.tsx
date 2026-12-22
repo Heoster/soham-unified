@@ -14,11 +14,12 @@
 import { redirect } from 'next/navigation';
 
 interface Props {
-  params: { slug?: string[] };
+  params: Promise<{ slug?: string[] }>;
 }
 
-export default function DocsRedirect({ params }: Props) {
-  const slug = params.slug?.join('/') ?? '';
+export default async function DocsRedirect({ params }: Props) {
+  const { slug: slugParts } = await params;
+  const slug = slugParts?.join('/') ?? '';
   const target = slug ? `/documentation/${slug}` : '/documentation';
   redirect(target);
 }

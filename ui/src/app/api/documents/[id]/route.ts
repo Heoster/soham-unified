@@ -52,7 +52,7 @@ function relayError(status: number, body: unknown, fallback: string): NextRespon
 
 export async function DELETE(
   request: NextRequest,
-  context: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   const rl = checkRateLimit(getClientIp(request), LIMITS.general);
   if (!rl.success) {
@@ -70,7 +70,7 @@ export async function DELETE(
     );
   }
 
-  const id = readDocumentId(context.params?.id);
+  const id = readDocumentId((await context.params)?.id);
   if (!id) {
     return NextResponse.json(
       { error: 'MISSING_ID', message: 'A valid document id is required.' },

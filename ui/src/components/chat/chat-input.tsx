@@ -78,6 +78,7 @@ import {
   type ImageReading,
 } from '@/lib/chat-vision';
 import type {MessageAttachment} from '@/lib/types';
+import { authedFetch } from '@/lib/client-authed-fetch';
 
 const chatSchema = z.object({
   message: z.string(),
@@ -502,7 +503,7 @@ export function ChatInput({onSendMessage, onStop, isLoading, userId = 'anonymous
     const {problemType, prefix} = typeMap[payload.analysisType ?? 'general'] ?? typeMap.general;
 
     try {
-      const response = await fetch('/api/ai/image-solver', {
+      const response = await authedFetch('/api/ai/image-solver', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({

@@ -5,6 +5,7 @@
 
 import { edgeTTS } from './edge-tts';
 import { browserTTS } from './browser-tts';
+import { authedFetch } from '@/lib/client-authed-fetch';
 
 export interface HybridTTSOptions {
   text: string;
@@ -38,7 +39,7 @@ class HybridTTS {
     try {
       // Try Groq Orpheus via API route (server-side)
       console.log('[Hybrid TTS] Calling /api/tts with voice:', options.voice);
-      const response = await fetch('/api/tts', {
+      const response = await authedFetch('/api/tts', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

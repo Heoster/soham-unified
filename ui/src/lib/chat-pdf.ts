@@ -29,6 +29,8 @@
  *     contributing an empty string to the prompt.
  */
 
+import { authedFetch } from '@/lib/client-authed-fetch';
+
 /** Mirrors the cap enforced in `enhanced-pdf-analyzer.ts`. */
 export const MAX_PDF_BYTES = 5 * 1024 * 1024;
 
@@ -152,7 +154,7 @@ export async function analyzePdf(
   signal?: AbortSignal,
 ): Promise<{answer: string} | {error: string}> {
   try {
-    const response = await fetch('/api/ai/pdf-analyzer', {
+    const response = await authedFetch('/api/ai/pdf-analyzer', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({

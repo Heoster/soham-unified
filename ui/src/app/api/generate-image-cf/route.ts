@@ -33,6 +33,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { cfGenerateImage } from '@/lib/cloudflare-ai';
+import { requireUser } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,6 +49,14 @@ const ALLOWED_MODELS = new Set([
 const DEFAULT_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
 export async function POST(request: NextRequest) {
+  /*
+   * Sign-in required: this route spends the deployment's provider budget on
+   * behalf of the caller, so an anonymous request is refused here rather than
+   * after a model has been called.
+   */
+  const user = await requireUser(request);
+  if (user instanceof NextResponse) return user;
+
   try {
     // ── Validate credentials are configured ──────────────────────────────────
     if (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_AI_API_TOKEN) {

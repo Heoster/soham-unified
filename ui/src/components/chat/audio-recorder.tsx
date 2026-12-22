@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Mic, Square, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { authedFetch } from '@/lib/client-authed-fetch';
 
 interface AudioRecorderProps {
   onTranscribed: (text: string) => void;
@@ -98,7 +99,7 @@ export function AudioRecorder({ onTranscribed, onCancel }: AudioRecorderProps) {
       formData.append('language', 'en');
 
       // Send to transcription API
-      const response = await fetch('/api/transcribe', {
+      const response = await authedFetch('/api/transcribe', {
         method: 'POST',
         body: formData,
       });

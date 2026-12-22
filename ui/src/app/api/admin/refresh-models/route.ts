@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { resetModelRegistry } from '@/lib/model-registry';
+import { requireOperatorToken } from '@/lib/api-auth';
 
 /**
  * Model Registry Refresh Endpoint
@@ -7,7 +8,17 @@ import { resetModelRegistry } from '@/lib/model-registry';
  * Useful after updating API keys or model configurations
  */
 
-export async function POST() {
+export async function POST(request: Request) {
+  /*
+   * An operator control, not a public one.
+   *
+   * It was a bare POST that reset the model registry for everyone — an
+   * unauthenticated cache flush, and a free way to make every subsequent request
+   * cold. `ADMIN_TOKEN` guards it; unset means disabled.
+   */
+  const refusal = requireOperatorToken(request, 'ADMIN_TOKEN');
+  if (refusal) return refusal;
+
   try {
     // Reset the model registry to reload configurations
     resetModelRegistry();

@@ -15,7 +15,8 @@
  *      → per-process sliding window with LRU cap. Correct for single
  *        instance (Render free tier). NOT shared across instances.
  *
- * Limits (per client per minute) — same table for both backends:
+ * Limits (per client per minute) — same table for both backends, and mirrored in
+ * `shared/api-limits.json` where `scripts/test-limit-parity.ts` holds us to it:
  *   /api/chat*    → 20   (AI generation is expensive)
  *   /api/ai/*     → 30
  *   /api/image/*  → 10   (image gen is very expensive)
@@ -23,27 +24,51 @@
  *   /api/memory/* → 60
  *   everything else → 60
  *
- * Client key: IP + top-level path segment. IPv4-mapped IPv6 normalized.
+ * Client key: caller + top-level path segment. The caller is a signed-in uid if
+ * there is one, otherwise the client address the proxy vouched for — see
+ * `middleware/client-ip.ts` for why an unsigned header is never used.
  */
 
 import type { Request, Response, NextFunction } from 'express';
 import { logger } from '../utils/logger';
+import { resolveClientIp } from './client-ip';
 
 const WINDOW_SECONDS = 60;
 const REDIS_TIMEOUT_MS = 1_500;
 
 // ── Limit table ─────────────────────────────────────────────────────────────
+/**
+ * Exported so `scripts/test-limit-parity.ts` can hold it to
+ * `shared/api-limits.json`. The proxy has its own copy of these numbers for the
+ * same routes; the test is what keeps the two from drifting apart again.
+ */
+export const RATE_LIMITS = {
+  chat: 20,
+  ai: 30,
+  image: 10,
+  voice: 20,
+  memory: 60,
+  default: 60,
+} as const;
+
 function getLimit(path: string): number {
-  if (path.startsWith('/chat'))   return 20;
-  if (path.startsWith('/image'))  return 10;
-  if (path.startsWith('/voice'))  return 20;
-  if (path.startsWith('/ai'))     return 30;
-  if (path.startsWith('/memory')) return 60;
-  return 60;
+  if (path.startsWith('/chat'))   return RATE_LIMITS.chat;
+  if (path.startsWith('/image'))  return RATE_LIMITS.image;
+  if (path.startsWith('/voice'))  return RATE_LIMITS.voice;
+  if (path.startsWith('/ai'))     return RATE_LIMITS.ai;
+  if (path.startsWith('/memory')) return RATE_LIMITS.memory;
+  return RATE_LIMITS.default;
 }
 
+/**
+ * The address the proxy vouched for, or the socket address.
+ *
+ * `req.ip` alone was the *proxy's* address for every request — one shared bucket
+ * for the whole internet — because the proxy re-opens the connection and sent no
+ * forwarding header. See `middleware/client-ip.ts`.
+ */
 function getClientIp(req: Request): string {
-  return (req.ip ?? req.socket.remoteAddress ?? 'unknown').replace(/^::ffff:/, '');
+  return resolveClientIp(req);
 }
 
 function bucketFor(path: string): string {
@@ -51,7 +76,10 @@ function bucketFor(path: string): string {
 }
 
 function clientKey(req: Request, path: string): string {
-  return `${getClientIp(req)}:${bucketFor(path)}`;
+  // Signed-in callers are keyed on the verified uid, so a shared office NAT does
+  // not make two people compete for one allowance.
+  const who = req.verifiedUserId ? `u:${req.verifiedUserId}` : getClientIp(req);
+  return `${who}:${bucketFor(path)}`;
 }
 
 function send429(res: Response, req: Request, limit: number, remaining: number, retryAfterSec: number): void {

@@ -122,7 +122,7 @@ describe('status and body passthrough', () => {
       new Response(JSON.stringify({ error: 'USER_ID_MISMATCH' }), { status: 403 }),
     );
 
-    const response = await call('GET', ['documents']);
+    const response = await call('GET', ['documents'], { headers: { 'X-User-Token': 't' } });
 
     expect(response.status).toBe(403);
   });
@@ -184,7 +184,7 @@ describe('status and body passthrough', () => {
   });
 
   it('marks every response uncacheable', async () => {
-    const response = await call('GET', ['documents']);
+    const response = await call('GET', ['documents'], { headers: { 'X-User-Token': 't' } });
 
     expect(response.headers.get('cache-control')).toContain('no-store');
   });
@@ -214,8 +214,14 @@ describe('uploads', () => {
 
     await call('POST', ['documents', 'upload'], { body: form, headers: { 'X-User-Token': 't' } });
 
-    const sent = (upstream.mock.calls[0][1] as RequestInit).body as ArrayBuffer;
-    expect(new TextDecoder().decode(sent)).toContain('%PDF-1.4');
+    /*
+     * The body is a stream now, not a buffered ArrayBuffer: the proxy passes the
+     * upload through while counting it, so a caller cannot make the function hold
+     * an unbounded body in memory. Read it back to prove the bytes survive.
+     */
+    const sent = (upstream.mock.calls[0][1] as RequestInit).body as ReadableStream<Uint8Array>;
+    const text = await new Response(sent).text();
+    expect(text).toContain('%PDF-1.4');
   });
 });
 
@@ -229,6 +235,7 @@ describe('routing', () => {
   it('preserves the query string', async () => {
     const request = new NextRequest('https://app.test/api/soham/documents?userId=abc', {
       method: 'GET',
+      headers: { 'X-User-Token': 't' },
     });
     await GET(request, { params: { path: ['documents'] } });
 
@@ -236,9 +243,119 @@ describe('routing', () => {
   });
 
   it('sends no body on a GET', async () => {
-    await call('GET', ['documents']);
+    await call('GET', ['documents'], { headers: { 'X-User-Token': 't' } });
 
     expect((upstream.mock.calls[0][1] as RequestInit).body).toBeUndefined();
+  });
+});
+
+describe('access policy at the edge', () => {
+  it('refuses an anonymous call to a paid route without forwarding it', async () => {
+    const response = await call('POST', ['image', 'generate']);
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: 'AUTH_REQUIRED' });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('refuses anonymous voice, documents, memory and the private agent surface', async () => {
+    for (const path of [['voice', 'tts'], ['documents'], ['memory', 'extract'], ['agent', 'model'], ['ai', 'pdf-analyzer']]) {
+      upstream.mockClear();
+      const response = await call('POST', path);
+      expect(response.status, path.join('/')).toBe(401);
+      expect(upstream, path.join('/')).not.toHaveBeenCalled();
+    }
+  });
+
+  it('still lets an anonymous visitor chat', async () => {
+    const response = await call('POST', ['chat', 'stream']);
+
+    expect(response.status).toBe(200);
+    expect(upstream).toHaveBeenCalled();
+  });
+
+  it('forwards a signed-in caller to the paid route', async () => {
+    const response = await call('POST', ['image', 'generate'], { headers: { 'X-User-Token': 't' } });
+
+    expect(response.status).toBe(200);
+    expect(upstream).toHaveBeenCalled();
+  });
+});
+
+describe('request bodies are bounded', () => {
+  it('rejects a declared body over the 1 MB default before forwarding', async () => {
+    const response = await call('POST', ['chat'], {
+      headers: { 'Content-Length': String(5_000_000), 'X-User-Token': 't' },
+    });
+
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: 'PAYLOAD_TOO_LARGE' });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('allows a large body on the routes that legitimately take files', async () => {
+    const response = await call('POST', ['ai', 'pdf-analyzer'], {
+      headers: { 'Content-Length': String(5_000_000), 'X-User-Token': 't' },
+    });
+
+    expect(response.status).toBe(200);
+  });
+
+  it('cuts the stream off when the body exceeds the cap without saying so', async () => {
+    /*
+     * `Content-Length` is optional and a client can understate it, so the cap has
+     * to be enforced on the bytes. The upstream mock reads the body for real here.
+     */
+    upstream.mockImplementation(async (_url: string, init: RequestInit) => {
+      await new Response(init.body as ReadableStream).arrayBuffer();
+      return new Response('{}', { status: 200 });
+    });
+
+    const chunk = new Uint8Array(400_000).fill(65);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 3) {
+          controller.close();
+          return;
+        }
+        sent++;
+        controller.enqueue(chunk);
+      },
+    });
+
+    const response = await call('POST', ['chat'], {
+      method: 'POST',
+      body,
+      headers: { 'X-User-Token': 't' },
+      // @ts-expect-error — a streamed body needs duplex in Node.
+      duplex: 'half',
+    });
+
+    // 1.2 MB against a 1 MB cap: the proxy answers 502 rather than passing it on.
+    expect(response.status).toBe(502);
+  });
+});
+
+describe('client address attribution', () => {
+  it('signs the client address so the backend can meter the real caller', async () => {
+    const { createHmac } = await import('node:crypto');
+
+    await call('POST', ['chat'], { headers: { 'x-real-ip': '203.0.113.42' } });
+
+    const headers = upstreamHeaders();
+    expect(headers['x-client-ip']).toBe('203.0.113.42');
+    expect(headers['x-client-ip-sig']).toBe(
+      createHmac('sha256', 'server-only-key').update('203.0.113.42').digest('hex'),
+    );
+  });
+
+  it('does not invent an address it does not have', async () => {
+    await call('POST', ['chat']);
+
+    const headers = upstreamHeaders();
+    expect(headers['x-client-ip']).toBeUndefined();
+    expect(headers['x-client-ip-sig']).toBeUndefined();
   });
 });
 

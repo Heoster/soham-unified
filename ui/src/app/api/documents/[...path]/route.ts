@@ -14,6 +14,23 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+/*
+ * Forward the user's identity to the backend.
+ *
+ * This route is a thin proxy, and until now it dropped `X-User-Token` — so a
+ * signed-in visitor arrived at the backend looking anonymous, which costs them
+ * their memory, their per-account allowance and (on private routes) the request
+ * itself. The header is only ever forwarded, never interpreted here: the backend
+ * verifies the signature.
+ */
+function withUserToken(request: Request | undefined, headers: Record<string, string>): Record<string, string> {
+  // `undefined` for an OPTIONS preflight, which carries no identity to forward.
+  const token = request?.headers.get('x-user-token');
+  if (token) headers['X-User-Token'] = token;
+  return headers;
+}
+
+
 const SERVER_URL =
   process.env.NEXT_PUBLIC_SERVER_URL ||
   process.env.SERVER_URL ||
@@ -31,13 +48,15 @@ function buildUpstreamUrl(path: string[], searchParams: URLSearchParams): string
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { path: string[] } },
+  { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  // Next 15 hands route params as a promise; awaiting is the contract now.
+  const { path } = await params;
+  const url = buildUpstreamUrl(path ?? [], request.nextUrl.searchParams);
   try {
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${SOHAM_API_KEY}` },
+      headers: withUserToken(request, { Authorization: `Bearer ${SOHAM_API_KEY}` }),
     });
     const data = await res.json().catch(() => ({}));
     return NextResponse.json(data, { status: res.status });
@@ -51,9 +70,11 @@ export async function GET(
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { path: string[] } },
+  { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  // Next 15 hands route params as a promise; awaiting is the contract now.
+  const { path } = await params;
+  const url = buildUpstreamUrl(path ?? [], request.nextUrl.searchParams);
   try {
     // For multipart/form-data (upload), stream the body through as-is.
     const contentType = request.headers.get('content-type') ?? '';
@@ -68,7 +89,7 @@ export async function POST(
 
     const res = await fetch(url, {
       method: 'POST',
-      headers,
+      headers: withUserToken(request, headers),
       body,
     });
     const data = await res.json().catch(() => ({}));
@@ -83,9 +104,11 @@ export async function POST(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { path: string[] } },
+  { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const url = buildUpstreamUrl(params.path ?? [], request.nextUrl.searchParams);
+  // Next 15 hands route params as a promise; awaiting is the contract now.
+  const { path } = await params;
+  const url = buildUpstreamUrl(path ?? [], request.nextUrl.searchParams);
   try {
     const res = await fetch(url, {
       method: 'DELETE',
@@ -104,10 +127,10 @@ export async function DELETE(
 export async function OPTIONS() {
   return new Response(null, {
     status: 204,
-    headers: {
+    headers: withUserToken(undefined, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    },
+    }),
   });
 }
