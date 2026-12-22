@@ -1,0 +1,8 @@
+# The n8n image build uses the repository root as its context (see
+# n8n/render.yaml): the Dockerfile lives in n8n/ and copies nothing, so everything
+# else in the repository is dead weight to upload.
+#
+# Nothing here may exclude n8n/: the Dockerfile is the build.
+**
+!n8n/
+!n8n/Dockerfile
