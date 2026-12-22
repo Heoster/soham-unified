@@ -80,6 +80,24 @@ const SECURITY_HEADERS: Record<string, string> = {
      * Wildcards where Google rotates hostnames: hardcoding today's numbered
      * endpoints is how this breaks again next quarter.
      */
+    /*
+     * `'unsafe-eval'` is here for exactly one feature: the code runner
+     * (`src/lib/agent/tools.ts`) executes user-supplied JavaScript inside a
+     * Worker via `new Function`, and a Worker inherits this policy for eval.
+     * Removing it would silently break "run this code" while leaving the rest of
+     * the app looking fine.
+     *
+     * The mitigation is not the CSP, it is the sandbox: the code runs in a
+     * separate Worker with console capture, a hard timeout and terminate() as
+     * the only way to stop a runaway loop, and it has no access to the document,
+     * cookies or storage beyond what a Worker has.
+     *
+     * `'unsafe-inline'` remains because Next's App Router bootstrap is inline and
+     * AdSense injects its own inline loader; a nonce migration is possible
+     * (`'nonce-…' 'strict-dynamic'`) but must be verified against ads and the PWA
+     * worker in a browser, not guessed at. Tracked in the audit rather than
+     * flipped on blind.
+     */
     withVercelToolbar("script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://va.vercel-scripts.com https://apis.google.com https://accounts.google.com https://www.gstatic.com https://pagead2.googlesyndication.com https://*.googlesyndication.com https://googleads.g.doubleclick.net https://*.doubleclick.net https://adservice.google.com https://tpc.googlesyndication.com https://fundingchoicesmessages.google.com https://*.adtrafficquality.google https://www.google.com"),
     // Styles: self + inline (needed for Tailwind) + Google Fonts
     withVercelToolbar("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com"),
@@ -177,10 +195,22 @@ const SECURITY_HEADERS: Record<string, string> = {
     ),
     // Object/embed
     "object-src 'none'",
-    // Base URI
+    // Base URI — stops a injected <base> from rewriting every relative URL.
     "base-uri 'self'",
-    // Form action
+    // Form action — a form cannot be retargeted at an attacker's collector.
     "form-action 'self' https://accounts.google.com",
+    /*
+     * Frame ancestors is the modern replacement for X-Frame-Options, which is
+     * still sent above for older browsers. `'self'` matches that policy: our own
+     * pages may frame us (the doc previews do), nobody else may.
+     */
+    "frame-ancestors 'self'",
+    /*
+     * Upgrade any http:// subresource to https:// in production. Cheap, and it
+     * removes the mixed-content window on a page that embeds third-party
+     * frames.
+     */
+    ...(process.env.NODE_ENV === 'production' ? ["upgrade-insecure-requests"] : []),
   ].join('; '),
 };
 
