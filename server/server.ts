@@ -50,6 +50,9 @@ import { logger } from './utils/logger';
 import { requestIdMiddleware } from './middleware/request-id';
 import { securityHeadersMiddleware } from './middleware/security-headers';
 import { rateLimitMiddleware } from './middleware/rate-limit';
+import { n8nWorkflowProxy } from './proxy/n8n';
+import { attachWorkflowProxy } from './proxy/mount';
+import { workflowProxyEnabled } from './proxy/n8n';
 import { isValidBearer } from './utils/auth';
 
 // ── Route handlers ─────────────────────────────────────────────────────────────
@@ -64,6 +67,7 @@ import {
   getResearchHandler,
   cancelResearchHandler,
 } from './routes/research';
+import { startScheduledResearchHandler, getScheduledResearchHandler } from './routes/jobs';
 import { playVideoHandler } from './routes/ai/play-video';
 import { solveHandler } from './routes/ai/solve';
 import { summarizeHandler } from './routes/ai/summarize';
@@ -160,6 +164,17 @@ function withTimeout(handler: express.RequestHandler, ms: number): express.Reque
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by'); // Don't advertise Express
+
+/*
+ * ── n8n at /workflow ──────────────────────────────────────────────────────────
+ * Mounted before every other middleware, and that order is the requirement, not a
+ * preference: compression would gzip what n8n already gzipped, the body parser
+ * would swallow a stream n8n is waiting for, the CSP would block the editor's own
+ * scripts, and the API key would stand in front of n8n's login. The handler calls
+ * `next()` for every path that is not `/workflow`, so nothing else changes when
+ * N8N_UPSTREAM_URL is unset.
+ */
+app.use(n8nWorkflowProxy());
 
 // ── Global middleware ──────────────────────────────────────────────────────────
 app.use(requestIdMiddleware);
@@ -319,6 +334,16 @@ app.post  ('/api/research',          withTimeout(startResearchHandler,      20_0
 app.get   ('/api/research/:handle',  withTimeout(getResearchHandler,        20_000));
 app.delete('/api/research/:handle',  withTimeout(cancelResearchHandler,     20_000));
 
+/*
+ * The scheduler-facing side: an external cron (cron-job.org, a GitHub Action, n8n)
+ * makes one plain HTTP request on a schedule and this starts a run. Two credentials
+ * — the API key every client has, plus `CRON_SECRET` — and a minimum interval per
+ * topic so a cron someone configured for every minute cannot spend real money every
+ * minute.
+ */
+app.post  ('/api/jobs/research-digest',        withTimeout(startScheduledResearchHandler, 20_000));
+app.get   ('/api/jobs/research-digest/:runId', withTimeout(getScheduledResearchHandler,   20_000));
+
 // ── Image Generation ──────────────────────────────────────────────────────────
 app.post('/api/image/generate',    withTimeout(generateImageHandler,   90_000));
 app.post('/api/image/generate-cf', withTimeout(generateImageCFHandler, 90_000));
@@ -395,6 +420,7 @@ const knownPaths = new Set([
   '/api/memory/knowledge/suggestion',
   '/api/documents', '/api/documents/upload', '/api/documents/:id',
   '/api/research',
+  '/api/jobs/research-digest',
 ]);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -427,6 +453,8 @@ app.use((req: Request, res: Response) => {
       'POST /api/research',
       'GET  /api/research/:handle',
       'DELETE /api/research/:handle',
+      'POST /api/jobs/research-digest',
+      'GET  /api/jobs/research-digest/:runId',
       'POST /api/ai/play-video',
       'POST /api/ai/solve',
       'POST /api/ai/summarize',
@@ -497,6 +525,8 @@ process.on('unhandledRejection', (reason) => {
 
 // ── Start server ──────────────────────────────────────────────────────────────
 const server = http.createServer(app);
+// The editor's live channel arrives as an upgrade, which never reaches Express.
+attachWorkflowProxy(server);
 
 server.listen(PORT, () => {
   /*
@@ -509,6 +539,7 @@ server.listen(PORT, () => {
     port: PORT,
     env: process.env.NODE_ENV ?? 'development',
     apiKeySet: !!SOHAM_API_KEY,
+    workflowProxy: workflowProxyEnabled() ? process.env.N8N_UPSTREAM_URL : null,
     allowedOrigins: allowedOrigins.size > 0 ? [...allowedOrigins] : ['*'],
   });
 });
