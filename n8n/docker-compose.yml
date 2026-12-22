@@ -39,9 +39,9 @@ services:
       N8N_HOST: ${N8N_HOST:-localhost}
       N8N_PROTOCOL: http
       # Empty means "serve at the root" (http://localhost:5678). Set
-      # N8N_PATH=/workflow/ and N8N_WEBHOOK_URL=http://localhost:8080/workflow/ to
-      # rehearse the production layout, with N8N_UPSTREAM_URL=http://localhost:5678
-      # on the backend.
+      # N8N_PATH=/workflow/ and N8N_WEBHOOK_URL=http://localhost:5678/workflow/ to
+      # rehearse the production layout, whose backend then points at
+      # N8N_BASE_URL=http://localhost:5678/workflow.
       N8N_PATH: ${N8N_PATH:-}
       N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
       # Fixed on purpose: a regenerated key silently makes every stored credential

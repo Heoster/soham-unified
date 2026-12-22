@@ -34,21 +34,24 @@ services:
       # 10000 by default; change one and you must change the other.
       - key: N8N_PORT
         value: 10000
-      # n8n is reached at <backend>/workflow, so the URLs it generates must name
-      # the BACKEND: the backend proxies /workflow here with the prefix intact
-      # (server/proxy/n8n.ts), and the backend's N8N_UPSTREAM_URL points back at
-      # this service. Change the host below if the backend's is different.
+      # ── Its own address, and its own prefix ──────────────────────────────
+      # This is a standalone service: that hostname is n8n, and `/workflow` is
+      # where n8n serves itself. Nothing proxies it, so every URL it generates must
+      # name its own host — the backend's host appears nowhere here.
       - key: N8N_HOST
-        value: soham-backend-dwpp.onrender.com
+        value: soham-n8n.onrender.com
       - key: N8N_PROTOCOL
         value: https
       - key: N8N_PATH
         value: /workflow/
       - key: N8N_WEBHOOK_URL
-        value: https://soham-backend-dwpp.onrender.com/workflow/
-      # Render's edge, then the backend: two hops.
+        value: https://soham-n8n.onrender.com/workflow/
+      # Also drives the links inside the editor.
+      - key: N8N_EDITOR_BASE_URL
+        value: https://soham-n8n.onrender.com/workflow/
+      # One proxy in front: Render's edge.
       - key: N8N_PROXY_HOPS
-        value: '2'
+        value: '1'
       # ── Persistence ──────────────────────────────────────────────────────
       # Postgres outside Render: the free filesystem is wiped on every restart and
       # Render's free Postgres expires after 30 days.

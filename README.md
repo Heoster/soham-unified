@@ -119,6 +119,8 @@ Live-data behavior is deliberately conservative (`docs/LIVE_DATA_RESILIENCE.md`)
 | GET/POST | `/api/research`, `/api/research/:handle` | Deep research runs on the workflow service (signed-in only) |
 | POST | `/api/jobs/research-digest` | Scheduler-facing research trigger (`x-cron-secret` + API key, interval-guarded, idempotent) |
 | GET | `/api/jobs/research-digest/:runId` | Read a scheduled run back without a signed-in account |
+| GET | `/api/automations` | Whether n8n is wired up, and where (never a secret) |
+| POST | `/api/automations/:slug/run` | Start an n8n workflow through its production webhook (signed-in only) |
 | POST | `/api/ai/play-video` | YouTube play resolver returning embed/watch URLs |
 | POST | `/api/ai/solve`, `/summarize`, `/translate`, `/quiz`, `/recipe`, `/joke`, `/dictionary`, `/fact-check`, `/sentiment`, `/grammar`, `/classify` | Skill tools |
 | POST | `/api/ai/pdf-analyzer`, `/api/ai/image-solver` | Multimodal PDF/image analysis |
@@ -141,7 +143,7 @@ npm run dev                 # http://localhost:8080
 npm run build && npm start
 ```
 
-Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, `test:cron` (the scheduled-research trigger), and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
+Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, `test:cron` (the scheduled-research trigger), `test:n8n` (the outbound client for automations), and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
 
 ---
 
@@ -195,15 +197,16 @@ The in-memory interval guard resets when Render spins the service down — it st
 misconfigured cron while the service is up, not deterministically across restarts;
 the idempotency key is what covers that gap.
 
-**n8n is reachable at `/workflow` of this backend.** Render routes by hostname and
-the n8n editor holds a WebSocket open, so the path is served here rather than by a
-router: `server/proxy/n8n.ts` forwards `/workflow/*` to `N8N_UPSTREAM_URL` with the
-prefix passed through unstripped, streams both directions, carries the upgrade, and
-mounts before the backend's own middleware. n8n's side needs exactly three values
-(`N8N_PATH=/workflow/`, `N8N_WEBHOOK_URL=https://<this host>/workflow/`, and
-`N8N_HOST` naming this host). The trade is explicit — the backend becomes n8n's front
-door, so a sleeping backend means an unreachable editor, and a subdomain needs no
-proxy at all.
+**n8n is its own service at its own `/workflow`** — `https://soham-n8n.onrender.com/workflow`,
+served by n8n itself (`N8N_PATH=/workflow/`). It is not part of the API server and
+nothing is proxied through it: separate host, separate login, separate failure
+domain. The backend reaches it over HTTPS when a caller asks it to —
+`POST /api/automations/:slug/run` calls n8n's production webhook, `GET
+/api/automations` reports the connection without disclosing a secret — using
+`N8N_BASE_URL=https://soham-n8n.onrender.com/workflow` (prefix included), plus
+`N8N_API_KEY` for the REST API and an optional `N8N_WEBHOOK_SECRET`. Unset
+`N8N_BASE_URL` and automations answer `503 N8N_NOT_CONFIGURED`; n8n being down is a
+different answer (`502 N8N_UNREACHABLE`).
 
 The honest limits of the free plan are in `n8n/README.md`: two always-on free web
 services exceed the 750 instance hours a month, 512 MB is below n8n's comfortable

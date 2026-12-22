@@ -50,9 +50,6 @@ import { logger } from './utils/logger';
 import { requestIdMiddleware } from './middleware/request-id';
 import { securityHeadersMiddleware } from './middleware/security-headers';
 import { rateLimitMiddleware } from './middleware/rate-limit';
-import { n8nWorkflowProxy } from './proxy/n8n';
-import { attachWorkflowProxy } from './proxy/mount';
-import { workflowProxyEnabled } from './proxy/n8n';
 import { isValidBearer } from './utils/auth';
 
 // ── Route handlers ─────────────────────────────────────────────────────────────
@@ -68,6 +65,7 @@ import {
   cancelResearchHandler,
 } from './routes/research';
 import { startScheduledResearchHandler, getScheduledResearchHandler } from './routes/jobs';
+import { automationsCapabilityHandler, runAutomationHandler } from './routes/automations';
 import { playVideoHandler } from './routes/ai/play-video';
 import { solveHandler } from './routes/ai/solve';
 import { summarizeHandler } from './routes/ai/summarize';
@@ -164,17 +162,6 @@ function withTimeout(handler: express.RequestHandler, ms: number): express.Reque
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by'); // Don't advertise Express
-
-/*
- * ── n8n at /workflow ──────────────────────────────────────────────────────────
- * Mounted before every other middleware, and that order is the requirement, not a
- * preference: compression would gzip what n8n already gzipped, the body parser
- * would swallow a stream n8n is waiting for, the CSP would block the editor's own
- * scripts, and the API key would stand in front of n8n's login. The handler calls
- * `next()` for every path that is not `/workflow`, so nothing else changes when
- * N8N_UPSTREAM_URL is unset.
- */
-app.use(n8nWorkflowProxy());
 
 // ── Global middleware ──────────────────────────────────────────────────────────
 app.use(requestIdMiddleware);
@@ -344,6 +331,17 @@ app.delete('/api/research/:handle',  withTimeout(cancelResearchHandler,     20_0
 app.post  ('/api/jobs/research-digest',        withTimeout(startScheduledResearchHandler, 20_000));
 app.get   ('/api/jobs/research-digest/:runId', withTimeout(getScheduledResearchHandler,   20_000));
 
+/*
+ * Automations: the backend calling n8n, on request, over HTTPS.
+ *
+ * n8n is its own service on its own host and is never proxied from here — this is
+ * the one direction this process takes part in, and it is outbound. Starting a
+ * workflow from a browser needs an account first, because the workflow spends money
+ * and the webhook secret must not leave the server.
+ */
+app.get   ('/api/automations',                withTimeout(automationsCapabilityHandler, 10_000));
+app.post  ('/api/automations/:slug/run',      withTimeout(runAutomationHandler,          35_000));
+
 // ── Image Generation ──────────────────────────────────────────────────────────
 app.post('/api/image/generate',    withTimeout(generateImageHandler,   90_000));
 app.post('/api/image/generate-cf', withTimeout(generateImageCFHandler, 90_000));
@@ -421,6 +419,7 @@ const knownPaths = new Set([
   '/api/documents', '/api/documents/upload', '/api/documents/:id',
   '/api/research',
   '/api/jobs/research-digest',
+  '/api/automations',
 ]);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -525,8 +524,6 @@ process.on('unhandledRejection', (reason) => {
 
 // ── Start server ──────────────────────────────────────────────────────────────
 const server = http.createServer(app);
-// The editor's live channel arrives as an upgrade, which never reaches Express.
-attachWorkflowProxy(server);
 
 server.listen(PORT, () => {
   /*
@@ -539,7 +536,6 @@ server.listen(PORT, () => {
     port: PORT,
     env: process.env.NODE_ENV ?? 'development',
     apiKeySet: !!SOHAM_API_KEY,
-    workflowProxy: workflowProxyEnabled() ? process.env.N8N_UPSTREAM_URL : null,
     allowedOrigins: allowedOrigins.size > 0 ? [...allowedOrigins] : ['*'],
   });
 });
