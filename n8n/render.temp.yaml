@@ -38,7 +38,11 @@ services:
     runtime: docker
     # Repo-root relative, spelled out: `./Dockerfile` builds from the repository
     # root and fails with "failed to read dockerfile".
-    dockerfilePath: ./n8n/Dockerfile
+    #
+    # `.temp` on purpose: that file pins n8n 2.x, which is the only line that boots in
+    # 512 MB. `Dockerfile` tracks 3.x and needs a bigger instance — the OOM that
+    # produced this file is described in README.md.
+    dockerfilePath: ./n8n/Dockerfile.temp
     dockerContext: .
     region: oregon
     plan: free
@@ -49,7 +53,12 @@ services:
     # wipe. Deploy from the dashboard when you mean it.
     autoDeployTrigger: 'off'
     envVars:
-      # Must equal this service's PORT. Both are 10000 by default.
+      # Render scans for an open port using PORT, and n8n listens on N8N_PORT. They
+      # are the same number written twice, and both have to be set: Render's default
+      # PORT is 8000, which is not where n8n listens, so without the line below the
+      # deploy sits at "Continuing to scan for open port 8000" until it fails.
+      - key: PORT
+        value: 10000
       - key: N8N_PORT
         value: 10000
       # ── Its own address ─────────────────────────────────────────────────
@@ -82,8 +91,10 @@ services:
       # ── 512 MB ───────────────────────────────────────────────────────────
       - key: N8N_RUNNERS_ENABLED
         value: false
+      # Leave headroom for native memory outside the JS heap. Above this the process
+      # is killed by the container rather than by a GC message, which is a worse log.
       - key: NODE_OPTIONS
-        value: --max-old-space-size=384
+        value: --max-old-space-size=320
       - key: N8N_DIAGNOSTICS_ENABLED
         value: false
       # Keep the little history there is small, since it is lost anyway.
