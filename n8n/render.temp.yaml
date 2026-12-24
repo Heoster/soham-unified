@@ -1,0 +1,102 @@
+# A TEMPORARY n8n — no Postgres, no persistence, delete it when you are done.
+#
+# ── What this is for ────────────────────────────────────────────────────────
+#
+# Trying n8n out: seeing the editor, wiring one webhook, checking that the backend
+# can call it. It is the smallest thing that gives you a real, public n8n at
+# `<service>.onrender.com/workflow`.
+#
+# ── What it costs you ───────────────────────────────────────────────────────
+#
+# n8n's default database is SQLite, and its default location is the container's
+# filesystem. On Render that filesystem is **ephemeral**: it is rebuilt from the
+# image on every deploy, every restart, and every spin-down — and a free service
+# spins down after 15 minutes idle. So:
+#
+#   workflows, credentials, execution history  →  gone when it sleeps
+#
+# That is the entire trade. It is fine for an afternoon; it is not fine for anything
+# you would be annoyed to lose. When you want the real thing, `render.yaml` in this
+# directory adds the Postgres that fixes it, and nothing else about the service
+# changes.
+#
+# ── HOW TO USE ─────────────────────────────────────────────────────────────
+#
+#   1. Render → New → Blueprint → this repository → Blueprint Path: n8n/render.temp.yaml
+#   2. Edit N8N_HOST / N8N_WEBHOOK_URL / N8N_EDITOR_BASE_URL if Render gave the
+#      service a different name than `soham-n8n-temp` (it appends a suffix when the
+#      name is taken).
+#   3. Deploy, then open https://<host>/workflow and create the owner account at once.
+#   4. On the backend: N8N_BASE_URL=https://<host>/workflow
+#
+# To remove it: delete the service in Render, and remove N8N_BASE_URL from the
+# backend. Nothing else refers to it.
+
+services:
+  - type: web
+    name: soham-n8n-temp
+    runtime: docker
+    # Repo-root relative, spelled out: `./Dockerfile` builds from the repository
+    # root and fails with "failed to read dockerfile".
+    dockerfilePath: ./n8n/Dockerfile
+    dockerContext: .
+    region: oregon
+    plan: free
+    # n8n serves itself under N8N_PATH below, so the editor — and the probe — live
+    # under that prefix.
+    healthCheckPath: /workflow/
+    # Nothing to redeploy for: n8n's data lives in the container, so a redeploy is a
+    # wipe. Deploy from the dashboard when you mean it.
+    autoDeployTrigger: 'off'
+    envVars:
+      # Must equal this service's PORT. Both are 10000 by default.
+      - key: N8N_PORT
+        value: 10000
+      # ── Its own address ─────────────────────────────────────────────────
+      # n8n builds every URL it hands out from these, so they must match the
+      # hostname Render actually assigned. Change them here before the first deploy
+      # if the name below was taken.
+      - key: N8N_HOST
+        value: soham-n8n-temp.onrender.com
+      - key: N8N_PROTOCOL
+        value: https
+      - key: N8N_PATH
+        value: /workflow/
+      - key: N8N_WEBHOOK_URL
+        value: https://soham-n8n-temp.onrender.com/workflow/
+      - key: N8N_EDITOR_BASE_URL
+        value: https://soham-n8n-temp.onrender.com/workflow/
+      - key: N8N_PROXY_HOPS
+        value: '1'
+      # ── No database block at all ─────────────────────────────────────────
+      # That is the point of this file: DB_TYPE is left at its default (sqlite) and
+      # there is nowhere to persist it. See the warning at the top.
+      #
+      # The encryption key still matters: n8n generates one into the same ephemeral
+      # directory, so a fixed value is the difference between "my credentials are
+      # gone" and "my credentials are gone and cannot even be re-decrypted if the
+      # file survives". Generate with `openssl rand -hex 32`; it is a secret, so it
+      # is prompted for rather than committed.
+      - key: N8N_ENCRYPTION_KEY
+        sync: false
+      # ── 512 MB ───────────────────────────────────────────────────────────
+      - key: N8N_RUNNERS_ENABLED
+        value: false
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
+      - key: N8N_DIAGNOSTICS_ENABLED
+        value: false
+      # Keep the little history there is small, since it is lost anyway.
+      - key: EXECUTIONS_DATA_PRUNE
+        value: true
+      - key: EXECUTIONS_DATA_MAX_AGE
+        value: 24
+      # ── Security and locale ──────────────────────────────────────────────
+      - key: N8N_SECURE_COOKIE
+        value: true
+      - key: N8N_BLOCK_ENV_ACCESS_IN_NODE
+        value: true
+      - key: GENERIC_TIMEZONE
+        value: Asia/Kolkata
+      - key: TZ
+        value: Asia/Kolkata
