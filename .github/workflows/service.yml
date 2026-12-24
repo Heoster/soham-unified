@@ -1,0 +1,91 @@
+# Service CI — the gate for `soham-service/`, the one-deployable Next.js app.
+#
+# Deliberately separate from `server.yml` and `ui.yml`: this app shares no code with
+# either, and a change here should not pay for 21 backend suites. What it asserts is
+# what Vercel will do on deploy — install from the lockfile, typecheck, build — plus a
+# boot smoke test, because "it compiles" and "it serves" are different claims and only
+# the second one is what ships.
+name: Service CI
+
+on:
+  push:
+    paths:
+      - 'soham-service/**'
+      - '.github/workflows/service.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'soham-service/**'
+      - '.github/workflows/service.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: soham-service
+
+jobs:
+  build:
+    name: typecheck · build · smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: soham-service/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+
+      # Start the production server and hit the three routes that matter. The demo
+      # path is exercised on purpose: with no MODEL_API_KEY the stream must still
+      # produce meta → tool → token frames, because that is the shape every deploy
+      # without a key will run.
+      - name: Boot and probe
+        run: |
+          set -euo pipefail
+          npx next start -H 127.0.0.1 -p 3311 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:3311/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+
+          for route in / /chat /themes /api/health; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3311$route")
+            echo "$route -> $code"
+            [ "$code" = "200" ] || exit 1
+          done
+
+          stream=$(curl -sN -X POST http://127.0.0.1:3311/api/chat \
+            -H 'content-type: application/json' \
+            -d '{"messages":[{"role":"user","content":"hello"}]}' --max-time 25)
+
+          echo "$stream" | head -c 400
+          for frame in 'event: meta' 'event: tool' 'event: token' 'event: done'; do
+            echo "$stream" | grep -q "$frame" || { echo "missing $frame"; exit 1; }
+          done
+
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3311/api/chat \
+            -H 'content-type: application/json' -d '{"messages":[]}')" = "400" ] || exit 1
