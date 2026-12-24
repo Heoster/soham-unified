@@ -24,11 +24,9 @@ services:
       retries: 10
 
   n8n:
-    build:
-      context: .
-      args:
-        N8N_IMAGE: ${N8N_IMAGE:-n8nio/n8n}
-        N8N_VERSION: ${N8N_VERSION:-latest}
+    # The published image, not a build: it is what Render runs (runtime: image), so
+    # local and production differ in nothing but the hostname.
+    image: ${N8N_IMAGE:-docker.io/n8nio/n8n:latest}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -36,6 +34,8 @@ services:
     ports:
       - '5678:5678'
     environment:
+      # Render scans PORT; n8n listens on N8N_PORT. Here they are the same value.
+      PORT: 5678
       N8N_PORT: 5678
       N8N_HOST: ${N8N_HOST:-localhost}
       N8N_PROTOCOL: http

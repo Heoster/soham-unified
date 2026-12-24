@@ -1,45 +1,50 @@
-# Render Blueprint block for n8n.
+# Render Blueprint for n8n.
 #
-# A Docker web service, not a workflow service: n8n is an ordinary long-running
-# process that listens on a port. `plan: free` is set because that is the ask — read
-# the warning on memory in README.md before pinning anything real to it.
+# ── Deploy the image, don't build it ───────────────────────────────────────
+#
+# `runtime: image` is what Render's own n8n guide uses, and it is the short path:
+# Render pulls the published image and runs it. There is no Dockerfile, so there is
+# nothing to get wrong about build paths, nothing to rate-limit at build time, and
+# no build arguments to plumb where a Blueprint cannot reach them.
+#
+# This file replaced a Dockerfile-based deploy that failed three times in a row —
+# wrong build path, then a 429 from n8n's registry proxy, then a tag that does not
+# exist — before revealing the actual obstacle, which is memory (see `plan`).
+#
+# ── Memory is the whole decision ───────────────────────────────────────────
+#
+# Render's guide recommends `1c-2g` for n8n, and the free 512 MB plan proves why:
+# n8n 3.x dies during startup with "Ineffective mark-compacts near heap limit" at
+# ~250 MB, before the editor is ever served. This blueprint therefore defaults to
+# `1c-2g`. Set it to `free` only if you also pin an older, lighter image — which is
+# what `render.temp.yaml` does.
 services:
   - type: web
     name: soham-n8n
-    runtime: docker
-    # `dockerfilePath: ./Dockerfile` (the default) builds from the repo root and
-    # fails with "failed to read dockerfile: open Dockerfile: no such file or
-    # directory", which is the error that produced these two lines.
-    #
-    # The path is the full repo-relative one, and the context stays the repo root:
-    # that combination is correct whether Render resolves the path against the repo
-    # root or against the context, and this Dockerfile copies nothing, so a wider
-    # context costs only upload time (.dockerignore at the root trims that).
-    dockerfilePath: ./n8n/Dockerfile
-    dockerContext: .
+    runtime: image
+    image:
+      url: docker.io/n8nio/n8n:latest
     region: oregon
-    plan: free
-    # n8n is configured with N8N_PATH=/workflow/ below, so its editor lives under
-    # that prefix and the probe has to go there too. `/healthz` moves under the
-    # base path (and has moved back and forth across versions), so the editor root
-    # is the stable thing to check.
+    # Render's recommendation, and the smallest plan that actually runs n8n 3.
+    plan: 1c-2g
+    # n8n serves itself under N8N_PATH below, so the editor — and the probe — live
+    # under that prefix.
     healthCheckPath: /workflow/
-    # n8n's data lives in Postgres, not in the repo, so a redeploy is only worth
-    # doing when the image or the configuration changes. Deploy from the dashboard
-    # when you mean it.
+    # n8n's data lives in Postgres, not in the image, so a redeploy is only worth
+    # doing when the image or the configuration changes.
     autoDeployTrigger: 'off'
     envVars:
-      # Render routes to PORT and scans for it on boot; n8n listens on N8N_PORT. Two
-      # variables, one number — set both. Left at Render's default (8000) the deploy
-      # never finds the open port.
+      # Render finds the service by scanning PORT. n8n listens on 5678 by default,
+      # and Render's guide sets PORT to match rather than moving n8n. Setting it
+      # avoids the port scan that made two earlier deploys fail.
       - key: PORT
-        value: 10000
+        value: 5678
       - key: N8N_PORT
-        value: 10000
-      # ── Its own address, and its own prefix ──────────────────────────────
-      # This is a standalone service: that hostname is n8n, and `/workflow` is
-      # where n8n serves itself. Nothing proxies it, so every URL it generates must
-      # name its own host — the backend's host appears nowhere here.
+        value: 5678
+      # ── Its own address ─────────────────────────────────────────────────
+      # n8n builds editor links, webhook URLs and OAuth callbacks from these, so
+      # they must match the hostname Render assigns. Change them here before the
+      # first deploy if the name below was taken.
       - key: N8N_HOST
         value: soham-n8n.onrender.com
       - key: N8N_PROTOCOL
@@ -48,15 +53,15 @@ services:
         value: /workflow/
       - key: N8N_WEBHOOK_URL
         value: https://soham-n8n.onrender.com/workflow/
-      # Also drives the links inside the editor.
       - key: N8N_EDITOR_BASE_URL
         value: https://soham-n8n.onrender.com/workflow/
       # One proxy in front: Render's edge.
       - key: N8N_PROXY_HOPS
         value: '1'
-      # ── Persistence ──────────────────────────────────────────────────────
-      # Postgres outside Render: the free filesystem is wiped on every restart and
-      # Render's free Postgres expires after 30 days.
+      # ── Persistence ─────────────────────────────────────────────────────
+      # A Postgres outside Render: Render's own free Postgres expires 30 days after
+      # creation, and the image's filesystem is ephemeral, so without this every
+      # restart wipes every workflow and credential.
       - key: DB_TYPE
         value: postgresdb
       - key: DB_POSTGRESDB_HOST
@@ -75,21 +80,19 @@ services:
         value: true
       - key: DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED
         value: false
-      # Rotating this after the fact makes every stored credential undecryptable.
+      # Encrypts every stored credential. Rotating it after the fact makes them all
+      # undecryptable, and n8n will not warn you — the nodes simply stop
+      # authenticating. Generate once with `openssl rand -hex 32`.
       - key: N8N_ENCRYPTION_KEY
         sync: false
-      # ── 512 MB ───────────────────────────────────────────────────────────
-      - key: N8N_RUNNERS_ENABLED
-        value: false
-      - key: NODE_OPTIONS
-        value: --max-old-space-size=384
+      # ── Housekeeping ────────────────────────────────────────────────────
       - key: EXECUTIONS_DATA_PRUNE
         value: true
       - key: EXECUTIONS_DATA_MAX_AGE
         value: 168
       - key: N8N_DIAGNOSTICS_ENABLED
         value: false
-      # ── Security and locale ──────────────────────────────────────────────
+      # ── Security and locale ─────────────────────────────────────────────
       - key: N8N_SECURE_COOKIE
         value: true
       - key: N8N_BLOCK_ENV_ACCESS_IN_NODE

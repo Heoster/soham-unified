@@ -1,4 +1,4 @@
-# A TEMPORARY n8n — no Postgres, no persistence, delete it when you are done.
+# A TEMPORARY n8n — free plan, pinned to the last 2.x image, no database.
 #
 # ── What this is for ────────────────────────────────────────────────────────
 #
@@ -6,19 +6,18 @@
 # can call it. It is the smallest thing that gives you a real, public n8n at
 # `<service>.onrender.com/workflow`.
 #
-# ── What it costs you ───────────────────────────────────────────────────────
+# ── The two compromises, both forced by 512 MB ──────────────────────────────
 #
-# n8n's default database is SQLite, and its default location is the container's
-# filesystem. On Render that filesystem is **ephemeral**: it is rebuilt from the
-# image on every deploy, every restart, and every spin-down — and a free service
-# spins down after 15 minutes idle. So:
+# 1. **An older image.** n8n 3.x dies on the free plan during startup ("Ineffective
+#    mark-compacts near heap limit" at ~250 MB). `latest` also *moves* — it became
+#    3.x on 1 December 2026 — so a pin is what keeps tomorrow's redeploy from
+#    quietly becoming a different major. 2.50.17 is the last 2.x release line.
+#    If it still runs out of memory, the free plan is below n8n's floor and the
+#    honest answers are a paid instance or running it locally.
 #
-#   workflows, credentials, execution history  →  gone when it sleeps
-#
-# That is the entire trade. It is fine for an afternoon; it is not fine for anything
-# you would be annoyed to lose. When you want the real thing, `render.yaml` in this
-# directory adds the Postgres that fixes it, and nothing else about the service
-# changes.
+# 2. **No database.** The image's filesystem is ephemeral, so workflows, credentials
+#    and history are gone after every deploy, restart and spin-down (free services
+#    sleep after 15 minutes idle). Export anything you care about before you leave.
 #
 # ── HOW TO USE ─────────────────────────────────────────────────────────────
 #
@@ -35,15 +34,9 @@
 services:
   - type: web
     name: soham-n8n-temp
-    runtime: docker
-    # Repo-root relative, spelled out: `./Dockerfile` builds from the repository
-    # root and fails with "failed to read dockerfile".
-    #
-    # `.temp` on purpose: that file pins n8n 2.x, which is the only line that boots in
-    # 512 MB. `Dockerfile` tracks 3.x and needs a bigger instance — the OOM that
-    # produced this file is described in README.md.
-    dockerfilePath: ./n8n/Dockerfile.temp
-    dockerContext: .
+    runtime: image
+    image:
+      url: docker.io/n8nio/n8n:2.50.17
     region: oregon
     plan: free
     # n8n serves itself under N8N_PATH below, so the editor — and the probe — live
@@ -53,18 +46,14 @@ services:
     # wipe. Deploy from the dashboard when you mean it.
     autoDeployTrigger: 'off'
     envVars:
-      # Render scans for an open port using PORT, and n8n listens on N8N_PORT. They
-      # are the same number written twice, and both have to be set: Render's default
-      # PORT is 8000, which is not where n8n listens, so without the line below the
-      # deploy sits at "Continuing to scan for open port 8000" until it fails.
+      # Render scans for the port in PORT; n8n listens on N8N_PORT. Setting both to
+      # n8n's default keeps them from disagreeing — the failure that made an earlier
+      # deploy sit at "Continuing to scan for open port 8000".
       - key: PORT
-        value: 10000
+        value: 5678
       - key: N8N_PORT
-        value: 10000
+        value: 5678
       # ── Its own address ─────────────────────────────────────────────────
-      # n8n builds every URL it hands out from these, so they must match the
-      # hostname Render actually assigned. Change them here before the first deploy
-      # if the name below was taken.
       - key: N8N_HOST
         value: soham-n8n-temp.onrender.com
       - key: N8N_PROTOCOL
@@ -77,32 +66,27 @@ services:
         value: https://soham-n8n-temp.onrender.com/workflow/
       - key: N8N_PROXY_HOPS
         value: '1'
-      # ── No database block at all ─────────────────────────────────────────
-      # That is the point of this file: DB_TYPE is left at its default (sqlite) and
-      # there is nowhere to persist it. See the warning at the top.
-      #
-      # The encryption key still matters: n8n generates one into the same ephemeral
-      # directory, so a fixed value is the difference between "my credentials are
-      # gone" and "my credentials are gone and cannot even be re-decrypted if the
-      # file survives". Generate with `openssl rand -hex 32`; it is a secret, so it
-      # is prompted for rather than committed.
+      # ── No database block ────────────────────────────────────────────────
+      # That is the point of this file. The encryption key still matters: leave it
+      # unset and n8n generates one into the same ephemeral directory, so a restart
+      # that keeps the file but loses the key leaves credentials undecryptable
+      # rather than merely missing. Generate with `openssl rand -hex 32`.
       - key: N8N_ENCRYPTION_KEY
         sync: false
-      # ── 512 MB ───────────────────────────────────────────────────────────
-      - key: N8N_RUNNERS_ENABLED
-        value: false
-      # Leave headroom for native memory outside the JS heap. Above this the process
-      # is killed by the container rather than by a GC message, which is a worse log.
+      # ── 512 MB ──────────────────────────────────────────────────────────
+      # Keep the JS heap inside the container so that running out produces a GC
+      # message in the log instead of a process that silently disappears.
       - key: NODE_OPTIONS
         value: --max-old-space-size=320
+      - key: N8N_RUNNERS_ENABLED
+        value: false
       - key: N8N_DIAGNOSTICS_ENABLED
         value: false
-      # Keep the little history there is small, since it is lost anyway.
       - key: EXECUTIONS_DATA_PRUNE
         value: true
       - key: EXECUTIONS_DATA_MAX_AGE
         value: 24
-      # ── Security and locale ──────────────────────────────────────────────
+      # ── Security and locale ─────────────────────────────────────────────
       - key: N8N_SECURE_COOKIE
         value: true
       - key: N8N_BLOCK_ENV_ACCESS_IN_NODE
