@@ -71,158 +71,88 @@ calls n8n. n8n's API key and webhook secret never leave the server.
 
 ## Deploying it
 
-### The build error, and why it happens
+This follows **Render's own guide** ([render.com/docs/deploy-n8n](https://render.com/docs/deploy-n8n)),
+with one difference: this repository had to learn it the hard way, so the reasons are
+written down.
 
-```
-error: failed to solve: failed to read dockerfile: open Dockerfile: no such file or directory
-```
+### Deploy the image; don't build one
 
-Render built from the **repository root** and looked for `Dockerfile` there. Our
-Dockerfile is in `n8n/`, so the build context and the Dockerfile path both have to
-say so, in full, relative to the repo root:
+Render's guide deploys n8n as `runtime: image` — Render pulls the published image and
+runs it. Earlier versions of this directory built a Dockerfile instead, and failed
+three times in a row before reaching the interesting problem:
 
-| Render field | Value |
+| Attempt | Failure |
 | --- | --- |
-| Runtime | Docker |
-| Dockerfile Path | `./n8n/Dockerfile` |
-| Docker Build Context Directory | leave empty (repository root) |
-| Root Directory | leave empty |
+| `dockerfilePath: ./Dockerfile` | `failed to read dockerfile` — it built from the repo root |
+| `docker.n8n.io/n8nio/n8n` | `429 Too Many Requests` — a proxy in front of Docker Hub with one shared anonymous quota |
+| `n8nio/n8n:3` | `not found` — n8n publishes no numeric major tags |
+| `n8nio/n8n` on 512 MB | `heap out of memory` at startup |
 
-`dockerfilePath: ./Dockerfile` — the default — is the version that builds from `/`
-and fails. The context stays the repository root deliberately: `./n8n/Dockerfile`
-with a root context is correct whether Render resolves that path against the repo
-root or against the context, and this Dockerfile copies nothing, so the wider
-context costs only upload time (the root `.dockerignore` trims that). If you prefer a
-narrow context — Dockerfile Path `./Dockerfile`, context `n8n` — that works too;
-`render.yaml` picks the first because it cannot be misread.
-
-### From the Blueprint, or by hand
-
-**This repository has no root `render.yaml`** — there are two, `server/render.yaml`
-for the API and `n8n/render.yaml` for this. A Blueprint is created against a path you
-name, so pointing Render at this file is a separate step from pointing it at the
-backend's: **New → Blueprint →** repository, then the path `n8n/render.yaml`.
-
-If you would rather create the service in the dashboard, the four things that matter
-are in the table above, plus:
-
-- **Health Check Path `/workflow/`.** n8n is configured with `N8N_PATH=/workflow/`,
-  so its editor is under that prefix. `/healthz` moves under the base path too — and
-  has moved back and forth across n8n versions — so the editor root is the stable
-  thing to probe.
-- **`N8N_PORT` must equal the service's `PORT`.** Render routes to `PORT`; n8n listens
-  on `N8N_PORT`. Two variables, one number, both 10000 by default.
-- **Every variable in `env.example`**, in particular the Postgres block and
-  `N8N_ENCRYPTION_KEY`: without the first, the deploy works and then loses all its
-  data on the next restart.
-
-### If the build stops at the base image: `429 Too Many Requests`
-
-```
-unexpected status from HEAD request to https://docker.n8n.io/v2/n8nio/n8n/manifests/...: 429
-```
-
-n8n's docs point at `docker.n8n.io`, which is a proxy in front of Docker Hub sharing
-**one anonymous quota across every user of the proxy** — so shared build machines
-(Render's, GitHub's, yours) get rate-limited while the image itself is fine. The
-Dockerfile therefore names the image the way Docker Hub names it, `n8nio/n8n`, which
-is the same image and the same digest, on a per-IP allowance:
-
-```dockerfile
-ARG N8N_IMAGE=n8nio/n8n
-ARG N8N_VERSION=3
-FROM ${N8N_IMAGE}:${N8N_VERSION}
-```
-
-Two things to do if it still 429s:
-
-1. **Retry the deploy.** The limit is a window, not a ban.
-2. **Bring a Docker Hub account** (free) and add it under Render → Account Settings →
-   Registry Credentials → Docker Hub, then reference it on the service. Authenticated
-   pulls get a much larger allowance than anonymous ones.
-
-The tag is `latest` because **n8n publishes no major-version tag**: `n8nio/n8n:3`
-answers `not found`, and the registry carries `latest`, `stable` and exact versions.
-Guessing a tag is a build failure, which is a worse default than an unpinned one.
-
-The cost of `latest` is real: it moved to v3 on 1 December 2026, v3 removed several
-nodes (Function, Item Lists, Cron, Read PDF), and a redeploy months later can arrive
-on a different major than the instance was built on. Pin an exact version once you
-care — `--build-arg N8N_VERSION=3.7.4` — and note the upgrade is one-way: going back
-to 2.x means restoring a backup.
-
-### It builds, boots, and then dies — the two runtime failures
-
-Both of these happened on the first successful build. They have different causes and
-neither is a broken image.
-
-**1. `Continuing to scan for open port 8000 (from PORT environment variable)…`**
-
-Render finds the service by scanning the port in `PORT`; n8n listens on `N8N_PORT`.
-Two variables, one number. Render's default `PORT` is **8000**, n8n's default is
-**5678**, and the blueprint says 10000 — so unless both are set, the container is
-healthy and Render still cannot see it. Both blueprints now set:
+None of the first three exist when Render pulls the image itself. That is the whole
+argument for `runtime: image`, and it is why there is no Dockerfile in this directory
+any more.
 
 ```yaml
-- key: PORT
-  value: 10000
-- key: N8N_PORT
-  value: 10000
+  - type: web
+    runtime: image
+    image:
+      url: docker.io/n8nio/n8n:latest
 ```
 
-**2. `FATAL ERROR: Ineffective mark-compacts near heap limit` → `Exited with status 134`**
+### `PORT` is 5678, and so is `N8N_PORT`
 
-That is the 512 MB ceiling, and n8n 3.x does not fit under it: the heap died at
-~250 MB during startup, before the editor was ever served, and v3 starts a task
-runner by default on top of that. `N8N_RUNNERS_ENABLED=false` is deprecated in v3 and
-no longer prevents it.
+Render finds a service by scanning the port named in `PORT`; n8n listens on
+`N8N_PORT`. Render's guide sets `PORT` to n8n's default (5678) rather than moving n8n,
+which is also what these blueprints do. When they disagree — Render's default is 8000
+— the container is healthy and Render never sees it:
 
-So there are two honest paths:
+```
+==> Continuing to scan for open port 8000 (from PORT environment variable)...
+```
+
+### The problem that remains: memory
+
+Render's guide recommends the **`1c-2g`** plan for n8n, and the free 512 MB plan
+demonstrates why. n8n 3.x dies during startup:
+
+```
+FATAL ERROR: Ineffective mark-compacts near heap limit
+==> Exited with status 134
+```
+
+That is not a tunable: the heap died at ~250 MB before the editor was ever served, and
+v3 starts a task runner by default on top of the main process (where
+`N8N_RUNNERS_ENABLED=false` is deprecated and no longer prevents it). So:
 
 | Path | What it takes |
 | --- | --- |
-| **Try it now, free** | `render.temp.yaml` builds `Dockerfile.temp`, which pins n8n **2.50.x** — the npm-era line, no runner supervisor, smaller baseline. Best effort on 512 MB. |
-| **Run n8n 3** | A paid instance with ~1–2 GB (`1c-2g`), building `Dockerfile`. v3 is what everything current is on. |
-| **Don't pay and don't compromise** | Run it locally (`docker compose up`). The editor is identical; only the public URL is missing. |
+| **Run n8n 3 (current)** | `render.yaml`: `plan: 1c-2g`, `docker.io/n8nio/n8n:latest` |
+| **Try it free** | `render.temp.yaml`: `plan: free` with a pinned 2.x image — best effort, see below |
+| **Don't pay and don't compromise** | `docker compose up`. Same image, same editor; only the public URL is missing |
 
-`NODE_OPTIONS=--max-old-space-size=320` in the temp blueprint keeps the JS heap inside
-the container so that, when it does run out, the log says so instead of the process
-disappearing.
+### Creating it
 
-### The fix didn't reach the service
+**Blueprint:** New → Blueprint → this repository → Blueprint Path `n8n/render.yaml`
+(or `n8n/render.temp.yaml`). This repository has no root `render.yaml` — the backend's
+is `server/render.yaml` — so the path is how Render knows which one you mean.
 
-A redeploy can run the **old service definition** — same Dockerfile, same environment
-— while the repository says something else. Two ways that happens, and both look like
-"the fix didn't work":
+**By hand:** New → Web Service → **Existing Image** →
+`docker.io/n8nio/n8n:latest`, plan `1c-2g`, health check `/workflow/`, and every
+variable from `env.example`. Then set `PORT` and `N8N_PORT` to 5678.
 
-- the service was created in the dashboard by hand, so `render.yaml` was never its
-  source of truth and editing the file does nothing to it;
-- the service is blueprint-managed but the blueprint hasn't been synced, so deploys
-  rebuild the previous settings from the previous commit.
+### After a change: sync the blueprint
 
-The log tells you which definition is actually running, without guessing:
+A redeploy can run the **old service definition** — same image, same environment —
+while the repository says something else. That happens when the service was created in
+the dashboard (so `render.yaml` was never its source of truth) or when a
+blueprint-managed service hasn't been synced. The log tells you which definition is
+actually running:
 
 | In the deploy log | Means |
 | --- | --- |
-| `Continuing to scan for open port 8000` | `PORT` is not 10000 in the running service — the env from the YAML never arrived |
-| migration names you don't recognise, ~150 of them, then a heap OOM | it built `Dockerfile` (n8n 3.x), not `Dockerfile.temp` (2.x) |
-| `ARG`/`FROM` line numbers don't match the file | same — an old Dockerfile |
-
-Check **Settings → Dockerfile Path** on the service. If it still says
-`./n8n/Dockerfile`, the YAML never reached it: either sync the blueprint, or set it by
-hand (`./n8n/Dockerfile.temp` for the temp instance) along with `PORT=10000` and
-`N8N_PORT=10000`.
-
-### Checking the image before Render does
-
-```bash
-docker build -f n8n/Dockerfile -t soham-n8n .    # same context and Dockerfile as Render
-docker run --rm -p 5678:10000 soham-n8n          # http://localhost:5678
-```
-
-A failed build here is the same failure, four minutes earlier. A successful deploy
-log ends with n8n reporting its editor URL and, on the first boot, running its
-database migrations.
+| `Continuing to scan for open port 8000` | the new `PORT` never arrived |
+| a heap OOM right after startup | the old image, or the old plan |
+| `image`/`plan` you did not set | the YAML never reached the service — sync the blueprint |
 
 ## The temporary instance: no Postgres
 
@@ -387,6 +317,9 @@ docker compose up -d
 # http://localhost:5678 — create the owner account, build a workflow
 ```
 
+The compose stack runs the same published image Render runs, so there is no build
+step and no divergence beyond the hostname.
+
 The local stack runs Postgres alongside n8n, exactly as production does, so a
 workflow exported from your laptop imports into Render without surprises. To rehearse
 the production prefix too:
@@ -399,10 +332,8 @@ N8N_PATH=/workflow/ N8N_WEBHOOK_URL=http://localhost:5678/workflow/ docker compo
 
 ## Files
 
-- `Dockerfile` — the official image, pinned by `N8N_VERSION`, with `/data` prepared.
 - `docker-compose.yml` — n8n + Postgres for local use.
 - `env.example` — every variable, annotated, with the values that matter explained.
-- `render.yaml` — the Render Blueprint block (`runtime: docker`, `plan: free`), with
-  Postgres.
-- `render.temp.yaml` — the same service without a database. Throwaway; see above.
-- `Dockerfile.temp` — n8n 2.x, pinned, for the 512 MB case. Used by `render.temp.yaml`.
+- `render.yaml` — the Render Blueprint: `runtime: image`, `plan: 1c-2g`, with Postgres.
+- `render.temp.yaml` — the same service on the free plan with a pinned 2.x image and
+  no database. Throwaway; see above.
