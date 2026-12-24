@@ -141,10 +141,15 @@ Two things to do if it still 429s:
    Registry Credentials → Docker Hub, then reference it on the service. Authenticated
    pulls get a much larger allowance than anonymous ones.
 
-The version is pinned to the major (`3`) rather than `latest` for a related reason:
-n8n moves majors — `latest` became v3 on 1 December 2026, and v3 dropped several
-nodes — and an unpinned redeploy can cross that line while nobody is watching. A
-pinned exact version is `--build-arg N8N_VERSION=3.7.4`.
+The tag is `latest` because **n8n publishes no major-version tag**: `n8nio/n8n:3`
+answers `not found`, and the registry carries `latest`, `stable` and exact versions.
+Guessing a tag is a build failure, which is a worse default than an unpinned one.
+
+The cost of `latest` is real: it moved to v3 on 1 December 2026, v3 removed several
+nodes (Function, Item Lists, Cron, Read PDF), and a redeploy months later can arrive
+on a different major than the instance was built on. Pin an exact version once you
+care — `--build-arg N8N_VERSION=3.7.4` — and note the upgrade is one-way: going back
+to 2.x means restoring a backup.
 
 ### Checking the image before Render does
 
