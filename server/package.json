@@ -34,8 +34,7 @@
     "test:access-policy": "node -r ts-node/register/transpile-only scripts/test-access-policy.ts",
     "test:limit-parity": "node -r ts-node/register/transpile-only scripts/test-limit-parity.ts",
     "test:research": "node -r ts-node/register/transpile-only scripts/test-research-workflow.ts",
-    "test:cron": "node -r ts-node/register/transpile-only scripts/test-scheduled-research.ts",
-    "test:n8n": "node -r ts-node/register/transpile-only scripts/test-n8n-client.ts"
+    "test:cron": "node -r ts-node/register/transpile-only scripts/test-scheduled-research.ts"
   },
   "dependencies": {
     "@renderinc/sdk": "^1.18.0",

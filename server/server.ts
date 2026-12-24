@@ -65,7 +65,6 @@ import {
   cancelResearchHandler,
 } from './routes/research';
 import { startScheduledResearchHandler, getScheduledResearchHandler } from './routes/jobs';
-import { automationsCapabilityHandler, runAutomationHandler } from './routes/automations';
 import { playVideoHandler } from './routes/ai/play-video';
 import { solveHandler } from './routes/ai/solve';
 import { summarizeHandler } from './routes/ai/summarize';
@@ -331,16 +330,6 @@ app.delete('/api/research/:handle',  withTimeout(cancelResearchHandler,     20_0
 app.post  ('/api/jobs/research-digest',        withTimeout(startScheduledResearchHandler, 20_000));
 app.get   ('/api/jobs/research-digest/:runId', withTimeout(getScheduledResearchHandler,   20_000));
 
-/*
- * Automations: the backend calling n8n, on request, over HTTPS.
- *
- * n8n is its own service on its own host and is never proxied from here — this is
- * the one direction this process takes part in, and it is outbound. Starting a
- * workflow from a browser needs an account first, because the workflow spends money
- * and the webhook secret must not leave the server.
- */
-app.get   ('/api/automations',                withTimeout(automationsCapabilityHandler, 10_000));
-app.post  ('/api/automations/:slug/run',      withTimeout(runAutomationHandler,          35_000));
 
 // ── Image Generation ──────────────────────────────────────────────────────────
 app.post('/api/image/generate',    withTimeout(generateImageHandler,   90_000));
@@ -419,7 +408,6 @@ const knownPaths = new Set([
   '/api/documents', '/api/documents/upload', '/api/documents/:id',
   '/api/research',
   '/api/jobs/research-digest',
-  '/api/automations',
 ]);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
