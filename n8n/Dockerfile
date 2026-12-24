@@ -19,18 +19,23 @@
 # Override N8N_IMAGE if you deliberately want a mirror.
 ARG N8N_IMAGE=n8nio/n8n
 
-# ── PIN THE VERSION ────────────────────────────────────────────────────────
+# ── WHICH TAG ──────────────────────────────────────────────────────────────
 #
-# `latest` is convenient and unrepeatable: n8n moves majors (3.0 landed in late
-# 2026, and `latest` moved to it on 1 December), and a redeploy can cross that line
-# while you are asleep. `3` tracks the current stable major; pin an exact version
-# with
+# `latest`, and not a major-version tag, because n8n does not publish one: a build
+# with `:3` fails with "docker.io/n8nio/n8n:3: not found" — the registry has `latest`,
+# `stable` and exact versions, not `1`/`2`/`3`. Guessing a tag is a build failure,
+# which is a worse default than an unpinned one.
+#
+# The consequence is real and worth knowing: `latest` moves — it became v3 on
+# 1 December 2026, and v3 removed several nodes — so a redeploy months later can
+# arrive on a different major than the instance was built on. Pin it once you care,
+# with an exact version, which is what actually exists:
 #
 #   docker build --build-arg N8N_VERSION=3.7.4 .
 #
-# Anything below 3 still works and is what npm installs, but n8n 3 is Docker-only, so
-# a pinned `2.x` here is the only way to have it in a container.
-ARG N8N_VERSION=3
+# n8n 3 is Docker-only (npm installs stay on 2.x), so an exact `2.x` pin here is the
+# only way to keep 2.x in a container.
+ARG N8N_VERSION=latest
 FROM ${N8N_IMAGE}:${N8N_VERSION}
 
 USER root

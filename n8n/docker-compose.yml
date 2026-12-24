@@ -28,7 +28,7 @@ services:
       context: .
       args:
         N8N_IMAGE: ${N8N_IMAGE:-n8nio/n8n}
-        N8N_VERSION: ${N8N_VERSION:-3}
+        N8N_VERSION: ${N8N_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       postgres:
