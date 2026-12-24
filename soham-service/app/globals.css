@@ -27,6 +27,7 @@
   --secondary: 37 224 248;
   --accent: 180 109 74;
   --glow: 119 217 32;
+  color-scheme: light;
 }
 
 /* Night shift: same five hues, re-lit for a dark room. */
@@ -42,6 +43,7 @@
   --secondary: 94 231 245;
   --accent: 224 160 122;
   --glow: 184 242 74;
+  color-scheme: dark;
 }
 
 /* Aurora: the shader's own four colours on a dark ground. */
@@ -57,6 +59,7 @@
   --secondary: 107 210 217;
   --accent: 178 124 37;
   --glow: 107 210 217;
+  color-scheme: dark;
 }
 
 /* Paper: the palette flattened to print — quieter primary, no neon. */
@@ -72,11 +75,11 @@
   --secondary: 47 143 150;
   --accent: 178 124 37;
   --glow: 107 143 42;
+  color-scheme: light;
 }
 
-html {
-  color-scheme: light dark;
-}
+/* Aurora is the default (DEFAULT_THEME in lib/palettes.ts); :root carries Ember so
+ * that anything rendering before the attribute is set still has a complete palette. */
 
 body {
   background-color: rgb(var(--bg));

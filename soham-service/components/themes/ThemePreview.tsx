@@ -79,8 +79,13 @@ export function ThemePreview() {
                 <div>
                   <h2 className="flex items-center gap-2 text-base font-semibold">
                     {palette.name}
-                    {palette.supplied && (
+                    {palette.isDefault && (
                       <span className="rounded-full border border-primary/40 bg-primary/15 px-2 py-px text-[10px] font-medium text-ink">
+                        default
+                      </span>
+                    )}
+                    {palette.supplied && (
+                      <span className="rounded-full border border-line px-2 py-px text-[10px] font-medium text-muted">
                         supplied
                       </span>
                     )}

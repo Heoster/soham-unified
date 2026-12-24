@@ -1,6 +1,9 @@
 /**
  * The four palettes, as data.
  *
+ * Aurora is the default: chosen after seeing all four applied to a real message; the
+ * supplied palette (Ember) is still here, unchanged, as an option.
+ *
  * `app/globals.css` holds the same tokens as CSS variables — that is what actually
  * paints the app — and this file holds the values /themes renders as swatches and
  * uses to remember your choice. Two copies would drift, so the rule is: CSS is the
@@ -16,6 +19,8 @@ export interface Palette {
   note: string;
   /** True for the palette supplied for this build. */
   supplied?: boolean;
+  /** True for the palette new visitors get. */
+  isDefault?: boolean;
   swatches: Array<{ token: string; hex: string }>;
   dark: boolean;
 }
@@ -51,6 +56,7 @@ export const PALETTES: Palette[] = [
   {
     id: 'aurora',
     name: 'Aurora',
+    isDefault: true,
     note: "The landing shader's own colours on its own dark ground, so the hero and the app read as one surface.",
     dark: true,
     swatches: [
@@ -76,7 +82,7 @@ export const PALETTES: Palette[] = [
   },
 ];
 
-export const DEFAULT_THEME: ThemeId = 'ember';
+export const DEFAULT_THEME: ThemeId = 'aurora';
 
 /** Stored under this key; read by the theme switcher and by the root layout's script. */
 export const THEME_STORAGE_KEY = 'soham-service:theme';

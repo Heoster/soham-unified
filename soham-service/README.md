@@ -74,8 +74,8 @@ boundary renders plain text rather than dropping the answer.
 
 **Themes as data.** Eleven tokens, written four times in `app/globals.css`, selected
 by one `data-theme` attribute on `<html>` and applied by an inline script before first
-paint. `Ember` is the supplied palette unchanged; `Nocturne`, `Aurora` and `Paper`
-re-light it. `/themes` shows each one applied to a real message, because a palette is
+paint. `Aurora` is the default; `Ember` is the supplied palette unchanged, and `Nocturne`
+and `Paper` re-light it. `/themes` shows each one applied to a real message, because a palette is
 judged on a paragraph, not on five squares.
 
 ## Known limits
