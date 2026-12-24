@@ -29,9 +29,11 @@ services:
     # when you mean it.
     autoDeployTrigger: 'off'
     envVars:
-      # Must equal this service's PORT — Render routes to PORT, n8n listens on
-      # N8N_PORT, and they are different variables for the same number. Both are
-      # 10000 by default; change one and you must change the other.
+      # Render routes to PORT and scans for it on boot; n8n listens on N8N_PORT. Two
+      # variables, one number — set both. Left at Render's default (8000) the deploy
+      # never finds the open port.
+      - key: PORT
+        value: 10000
       - key: N8N_PORT
         value: 10000
       # ── Its own address, and its own prefix ──────────────────────────────

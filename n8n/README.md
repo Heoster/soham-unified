@@ -151,6 +151,44 @@ on a different major than the instance was built on. Pin an exact version once y
 care — `--build-arg N8N_VERSION=3.7.4` — and note the upgrade is one-way: going back
 to 2.x means restoring a backup.
 
+### It builds, boots, and then dies — the two runtime failures
+
+Both of these happened on the first successful build. They have different causes and
+neither is a broken image.
+
+**1. `Continuing to scan for open port 8000 (from PORT environment variable)…`**
+
+Render finds the service by scanning the port in `PORT`; n8n listens on `N8N_PORT`.
+Two variables, one number. Render's default `PORT` is **8000**, n8n's default is
+**5678**, and the blueprint says 10000 — so unless both are set, the container is
+healthy and Render still cannot see it. Both blueprints now set:
+
+```yaml
+- key: PORT
+  value: 10000
+- key: N8N_PORT
+  value: 10000
+```
+
+**2. `FATAL ERROR: Ineffective mark-compacts near heap limit` → `Exited with status 134`**
+
+That is the 512 MB ceiling, and n8n 3.x does not fit under it: the heap died at
+~250 MB during startup, before the editor was ever served, and v3 starts a task
+runner by default on top of that. `N8N_RUNNERS_ENABLED=false` is deprecated in v3 and
+no longer prevents it.
+
+So there are two honest paths:
+
+| Path | What it takes |
+| --- | --- |
+| **Try it now, free** | `render.temp.yaml` builds `Dockerfile.temp`, which pins n8n **2.50.x** — the npm-era line, no runner supervisor, smaller baseline. Best effort on 512 MB. |
+| **Run n8n 3** | A paid instance with ~1–2 GB (`1c-2g`), building `Dockerfile`. v3 is what everything current is on. |
+| **Don't pay and don't compromise** | Run it locally (`docker compose up`). The editor is identical; only the public URL is missing. |
+
+`NODE_OPTIONS=--max-old-space-size=320` in the temp blueprint keeps the JS heap inside
+the container so that, when it does run out, the log says so instead of the process
+disappearing.
+
 ### Checking the image before Render does
 
 ```bash
@@ -343,3 +381,4 @@ N8N_PATH=/workflow/ N8N_WEBHOOK_URL=http://localhost:5678/workflow/ docker compo
 - `render.yaml` — the Render Blueprint block (`runtime: docker`, `plan: free`), with
   Postgres.
 - `render.temp.yaml` — the same service without a database. Throwaway; see above.
+- `Dockerfile.temp` — n8n 2.x, pinned, for the 512 MB case. Used by `render.temp.yaml`.
