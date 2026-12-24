@@ -127,6 +127,34 @@ A failed build here is the same failure, four minutes earlier. A successful depl
 log ends with n8n reporting its editor URL and, on the first boot, running its
 database migrations.
 
+## The temporary instance: no Postgres
+
+`render.temp.yaml` is the same service with the database left out — SQLite, in the
+container, which on Render means **ephemeral**. It is the fastest way to see n8n
+running at `<host>/workflow` and let the backend call it, and it is disposable by
+design.
+
+```
+Render → New → Blueprint → this repository → Blueprint Path: n8n/render.temp.yaml
+```
+
+| | `render.temp.yaml` | `render.yaml` |
+| --- | --- | --- |
+| Database | SQLite in the container | Postgres (Supabase) |
+| Survives a restart | **no** | yes |
+| Survives a spin-down (15 min idle) | **no** | yes |
+| Setup | deploy it | deploy it, plus a Postgres and a schema |
+| Good for | an afternoon of trying it | anything you would mind losing |
+
+What "no" means in practice: a free service spins down after 15 minutes idle, so
+**workflows, credentials and history disappear every time it sleeps** — and the
+sleep is invisible until you come back to an empty instance. The backend wiring is
+identical either way (`N8N_BASE_URL=https://<host>/workflow`), so moving from this to
+the real service later is a change of blueprint, not of code.
+
+To remove it: delete the service in Render and unset `N8N_BASE_URL` on the backend.
+Nothing else refers to it.
+
 ## The free-plan arithmetic that decides this whole thing
 
 Render gives a workspace **750 free instance hours per month**, and a month is about
@@ -277,4 +305,6 @@ N8N_PATH=/workflow/ N8N_WEBHOOK_URL=http://localhost:5678/workflow/ docker compo
 - `Dockerfile` — the official image, pinned by `N8N_VERSION`, with `/data` prepared.
 - `docker-compose.yml` — n8n + Postgres for local use.
 - `env.example` — every variable, annotated, with the values that matter explained.
-- `render.yaml` — the Render Blueprint block (`runtime: docker`, `plan: free`).
+- `render.yaml` — the Render Blueprint block (`runtime: docker`, `plan: free`), with
+  Postgres.
+- `render.temp.yaml` — the same service without a database. Throwaway; see above.
