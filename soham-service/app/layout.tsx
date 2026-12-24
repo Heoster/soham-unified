@@ -1,0 +1,53 @@
+import type { Metadata, Viewport } from 'next';
+
+import { DEFAULT_THEME, THEME_STORAGE_KEY } from '@/lib/palettes';
+import './globals.css';
+
+export const metadata: Metadata = {
+  title: 'SOHAM',
+  description:
+    'One deployable: chat, search and tools in a Next.js app that runs entirely on Vercel — no separate backend to host.',
+  applicationName: 'SOHAM',
+  openGraph: {
+    title: 'SOHAM',
+    description: 'Chat, search and tools in one Vercel-deployable app.',
+    type: 'website',
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f2ede6' },
+    { media: '(prefers-color-scheme: dark)', color: '#141613' },
+  ],
+};
+
+/**
+ * The theme attribute is set before first paint, from a tiny inline script.
+ *
+ * Doing it in React would mean the page renders in the default palette and then
+ * flashes to the chosen one — a visible blink on every navigation, because the
+ * layout renders on the server where `localStorage` does not exist. Three lines of
+ * inline script is the honest fix, and it is why there is a `suppressHydrationWarning`
+ * on <html>: the server cannot know what this script will decide.
+ */
+const themeBootScript = `
+try {
+  var stored = localStorage.getItem('${THEME_STORAGE_KEY}');
+  var allowed = ['ember', 'nocturne', 'aurora', 'paper'];
+  document.documentElement.dataset.theme = allowed.indexOf(stored) >= 0 ? stored : '${DEFAULT_THEME}';
+} catch (error) {
+  document.documentElement.dataset.theme = '${DEFAULT_THEME}';
+}
+`;
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" data-theme={DEFAULT_THEME} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
+      <body className="min-h-dvh antialiased">{children}</body>
+    </html>
+  );
+}

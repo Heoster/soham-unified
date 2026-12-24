@@ -18,6 +18,27 @@ Free-tier notes:
 
 ---
 
+## `soham-service/` — the one-deployable rebuild
+
+A second, from-scratch app lives in `soham-service/`: the same idea as the stack below,
+built so that **frontend and backend are one Next.js deployment on Vercel** and there is
+no separate service to host. It needs no database and no keys to run (chat answers from a
+labelled built-in demo until `MODEL_API_KEY` is set).
+
+- Chat UI in the Astryx chat vocabulary, streaming over SSE from `app/api/chat/route.ts`
+- Handwriting animation while replies stream (tegaki, canvas over selectable text)
+- Four palettes, previewable and switchable at `/themes`
+- Landing page on the aurora shader background
+
+```bash
+cd soham-service && npm install && npm run dev   # http://localhost:3000
+```
+
+See [`soham-service/README.md`](soham-service/README.md) for the deploy steps, the
+environment variables and the known limits.
+
+---
+
 ## Repository layout
 
 ```
