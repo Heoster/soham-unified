@@ -65,12 +65,21 @@ it the edge buffers the stream and hands it over in one lump at the end, which m
 the handwriting look broken for reasons unrelated to the handwriting. The client
 speaks exactly this format whether a model or the demo answered.
 
-**Handwriting that follows the stream.** `components/chat/Handwritten.tsx` wraps
-[tegaki](https://tegaki.ink/) in a canvas over real, selectable text: it traces glyph
-centrelines in stroke order. While tokens arrive the target text grows and the pen
-uses `catchUp` to close the gap instead of falling behind. It is loaded with
-`ssr: false` — the engine is wasm-backed and browser-only — and if it fails, an error
-boundary renders plain text rather than dropping the answer.
+**Handwriting is the chat's typeface, not an effect.** Every message body, the
+composer and the palette previews are set in Caveat — the same font file the pen draws
+from, registered once in `<head>` from the font bundle (`app/layout.tsx`) so the DOM
+and the canvas cannot drift apart. While a reply streams,
+`components/chat/Handwritten.tsx` wraps [tegaki](https://tegaki.ink/) in a canvas over
+that real, selectable text and traces glyph centrelines in stroke order, with `catchUp`
+so the pen closes the gap instead of falling behind. The engine is loaded with
+`ssr: false` (browser-only); if it fails, an error boundary renders the same text in the
+same font, unanimated. Finished messages are plain DOM text — the look is the font's
+job, so nothing keeps a canvas alive to reproduce it.
+
+**Chat is in Caveat, everywhere.** If you want it plainer — a handwriting face is
+charming for a sentence and demanding for a page of documentation — swap the `font-ink`
+classes back to `font-sans`: the reasoning is confined to `INK_TEXT_CLASS` in
+`components/chat/InkText.tsx`, the composer, and the user bubble.
 
 **Themes as data.** Eleven tokens, written four times in `app/globals.css`, selected
 by one `data-theme` attribute on `<html>` and applied by an inline script before first

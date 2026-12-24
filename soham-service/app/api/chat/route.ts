@@ -46,7 +46,7 @@ function parseBody(raw: unknown): ChatRequestBody | string {
   }
   if (total > MAX_CHARS) return `That conversation is ${total} characters; the limit is ${MAX_CHARS}.`;
 
-  return { messages: messages.map(({ role, content }) => ({ role, content })), ink: (raw as ChatRequestBody).ink };
+  return { messages: messages.map(({ role, content }) => ({ role, content })) };
 }
 
 export async function POST(request: Request) {

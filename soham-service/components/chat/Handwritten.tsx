@@ -1,16 +1,18 @@
 'use client';
 
 /**
- * The ink itself: tegaki, drawing the text stroke by stroke.
+ * The pen.
  *
- * Loaded only in the browser (see InkText), because the engine carries a wasm
- * shaper and extracts glyph strokes — none of which means anything on the server,
- * and all of which would bloat the server bundle.
+ * Loaded only in the browser (see InkText): the engine carries the bundle's stroke
+ * data and does its shaping in a canvas, none of which means anything on the server.
  *
- * `catchUp` is the setting that matters for SSE: the pen speeds up while it is
- * behind the stream instead of falling further behind as each token arrives, so a
- * fast model does not leave the reader waiting for handwriting to finish a
- * paragraph that arrived ten seconds ago.
+ * `catchUp` is the setting that matters for SSE: while tokens are still arriving the
+ * pen speeds up instead of falling further behind, so a fast model does not leave the
+ * reader waiting for handwriting to finish a paragraph that arrived seconds ago.
+ *
+ * The size and line height here are deliberately the same numbers as INK_TEXT_CLASS
+ * in InkText.tsx: the canvas sits exactly over the text it replaces, and a drift of a
+ * pixel shows up as a wobble on every line.
  */
 
 import { TegakiRenderer } from 'tegaki/react';
@@ -23,11 +25,8 @@ export default function Handwritten({ text }: { text: string }) {
       time={{ mode: 'uncontrolled', speed: 2.8, catchUp: 0.9 }}
       reducedMotion="user"
       style={{
-        fontSize: '1.25rem',
-        lineHeight: 1.7,
-        // The engine paints over the text it is animating; the ink colour is the
-        // palette's, so the handwriting is part of the theme rather than a
-        // decoration pasted on top of it.
+        fontSize: '1.35rem',
+        lineHeight: 1.55,
         color: 'rgb(var(--ink))',
       }}
     >

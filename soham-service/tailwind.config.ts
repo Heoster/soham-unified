@@ -21,9 +21,16 @@ const config: Config = {
         secondary: 'rgb(var(--secondary) / <alpha-value>)',
         accent: 'rgb(var(--accent) / <alpha-value>)',
       },
+      /**
+       * `ink` is the chat's face: the handwriting font, and the same file the pen
+       * draws from. The family name comes from the font bundle at build time (the root
+       * layout renders it into `--font-ink`), so it is written down once — in tegaki —
+       * and never needs to match by hand.
+       */
       fontFamily: {
         sans: ['ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        ink: ['var(--font-ink)'],
       },
       borderRadius: {
         xl2: '1.25rem',

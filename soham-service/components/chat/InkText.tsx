@@ -9,18 +9,18 @@ const Handwritten = dynamic(() => import('./Handwritten'), {
 });
 
 /**
- * Assistant text, written by hand while it streams and plain once it has landed.
+ * Assistant text: always set in the handwriting face, and drawn stroke by stroke
+ * while it streams.
  *
- * Two reasons for the switch rather than keeping the canvas forever:
- *
- *   · the handwriting is a way of showing *arrival*; once the message has arrived it
- *     is just harder to read than text;
- *   · the canvas is per-message work, and a thread of twenty of them should not
- *     leave twenty engines running.
+ * The important change from the first cut is that the pen is no longer a special
+ * effect applied to ordinary text — the handwriting *is* the chat's typeface. That
+ * is why the finished message is plain DOM text rather than a kept canvas: the words
+ * look identical either way, and a thread of twenty messages should not leave twenty
+ * engines running to reproduce a look the font already gives for free.
  *
  * If the engine fails to load — an old browser without wasm, a blocked asset — the
- * boundary below renders the finished text instead. Losing the animation is a
- * cosmetic failure; losing the answer is not.
+ * boundary below renders the same text in the same font, unanimated. Losing the
+ * animation is cosmetic; losing the answer is not.
  */
 
 class InkBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
@@ -35,18 +35,22 @@ class InkBoundary extends Component<{ children: ReactNode; fallback: ReactNode }
   }
 }
 
-export function InkText({ text, streaming, enabled }: { text: string; streaming: boolean; enabled: boolean }) {
-  const plain = (
-    <div className="whitespace-pre-wrap text-[15px] leading-relaxed">{text}</div>
-  );
+/**
+ * The shared text style: one place, so the canvas and the DOM cannot drift apart —
+ * the renderer is given the same size and line height in Handwritten.tsx.
+ */
+export const INK_TEXT_CLASS = 'font-ink text-[1.35rem] leading-[1.55]';
 
-  if (!enabled || !streaming || !text.trim()) return plain;
+export function InkText({ text, streaming }: { text: string; streaming: boolean }) {
+  const plain = <div className={`whitespace-pre-wrap ${INK_TEXT_CLASS}`}>{text}</div>;
+
+  if (!streaming || !text.trim()) return plain;
 
   return (
     <InkBoundary fallback={plain}>
-      {/* The underlying words stay selectable and readable to a screen reader; the
-          class hides them only while the pen is still moving. */}
-      <div className="ink-live min-h-[1.7em] select-text animate-fade-up">
+      {/* The underlying words stay in the layout — they are what you select and what
+          a screen reader reads — but are hidden by `.ink-live` while the pen moves. */}
+      <div className={`ink-live min-h-[1.55em] select-text ${INK_TEXT_CLASS}`}>
         <Handwritten text={text} />
       </div>
     </InkBoundary>

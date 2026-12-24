@@ -127,7 +127,7 @@ export function ThemePreview() {
                   <span className="ml-auto tabular-nums text-muted/80">8 ms</span>
                 </div>
 
-                <p className="text-[15px] leading-relaxed">
+                <p className="font-ink text-[1.3rem] leading-[1.5]">
                   Four themes ship with this build, and they are the same eleven tokens written four times.
                 </p>
 

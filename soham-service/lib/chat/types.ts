@@ -43,6 +43,4 @@ export type StreamEvent =
 
 export interface ChatRequestBody {
   messages: Array<{ role: Role; content: string }>;
-  /** `false` turns the handwriting renderer off for this request. */
-  ink?: boolean;
 }
