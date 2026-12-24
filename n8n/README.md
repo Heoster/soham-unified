@@ -189,6 +189,30 @@ So there are two honest paths:
 the container so that, when it does run out, the log says so instead of the process
 disappearing.
 
+### The fix didn't reach the service
+
+A redeploy can run the **old service definition** — same Dockerfile, same environment
+— while the repository says something else. Two ways that happens, and both look like
+"the fix didn't work":
+
+- the service was created in the dashboard by hand, so `render.yaml` was never its
+  source of truth and editing the file does nothing to it;
+- the service is blueprint-managed but the blueprint hasn't been synced, so deploys
+  rebuild the previous settings from the previous commit.
+
+The log tells you which definition is actually running, without guessing:
+
+| In the deploy log | Means |
+| --- | --- |
+| `Continuing to scan for open port 8000` | `PORT` is not 10000 in the running service — the env from the YAML never arrived |
+| migration names you don't recognise, ~150 of them, then a heap OOM | it built `Dockerfile` (n8n 3.x), not `Dockerfile.temp` (2.x) |
+| `ARG`/`FROM` line numbers don't match the file | same — an old Dockerfile |
+
+Check **Settings → Dockerfile Path** on the service. If it still says
+`./n8n/Dockerfile`, the YAML never reached it: either sync the blueprint, or set it by
+hand (`./n8n/Dockerfile.temp` for the temp instance) along with `PORT=10000` and
+`N8N_PORT=10000`.
+
 ### Checking the image before Render does
 
 ```bash
