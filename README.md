@@ -24,7 +24,6 @@ Free-tier notes:
 soham-unified/
 ├── README.md               ← this file
 ├── workflows/              ← Render Workflows service: deep research jobs (own package)
-├── n8n/                    ← self-hosted n8n: scheduled automations, cron wiring
 ├── server/                 ← SOHAM backend (Express + TypeScript)
 │   ├── adapters/           ← provider clients (Google, OpenRouter, Groq, Cloudflare)
 │   ├── core/               ← agent orchestrator and planner loop
@@ -119,8 +118,6 @@ Live-data behavior is deliberately conservative (`docs/LIVE_DATA_RESILIENCE.md`)
 | GET/POST | `/api/research`, `/api/research/:handle` | Deep research runs on the workflow service (signed-in only) |
 | POST | `/api/jobs/research-digest` | Scheduler-facing research trigger (`x-cron-secret` + API key, interval-guarded, idempotent) |
 | GET | `/api/jobs/research-digest/:runId` | Read a scheduled run back without a signed-in account |
-| GET | `/api/automations` | Whether n8n is wired up, and where (never a secret) |
-| POST | `/api/automations/:slug/run` | Start an n8n workflow through its production webhook (signed-in only) |
 | POST | `/api/ai/play-video` | YouTube play resolver returning embed/watch URLs |
 | POST | `/api/ai/solve`, `/summarize`, `/translate`, `/quiz`, `/recipe`, `/joke`, `/dictionary`, `/fact-check`, `/sentiment`, `/grammar`, `/classify` | Skill tools |
 | POST | `/api/ai/pdf-analyzer`, `/api/ai/image-solver` | Multimodal PDF/image analysis |
@@ -143,7 +140,7 @@ npm run dev                 # http://localhost:8080
 npm run build && npm start
 ```
 
-Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, `test:cron` (the scheduled-research trigger), `test:n8n` (the outbound client for automations), and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
+Useful scripts: `npm run typecheck`, plus the offline regression suites `npm run test:agent` (planner/executor, plan completion, grounding rules), `test:grounding` (evidence policy corpus, chart-table completion), `test:youtube` (playback query extraction and resolution), `test:token-fallback`, `test:pinecone`, `test:user-isolation`, `test:live-data`, `test:news-learning`, `test:sanitizer`, `test:cloudflare`, `test:cron` (the scheduled-research trigger), and `npm run health`. All of them run in CI (`.github/workflows/server.yml`). Request examples for every endpoint are in `server/HOW_TO_RUN.md`.
 
 ---
 
@@ -168,50 +165,29 @@ Without `RENDER_API_KEY` and `RESEARCH_WORKFLOW_SLUG` on the backend, `POST /api
 
 ---
 
-## Scheduling automations (`n8n/`)
+## Scheduled research (`/api/jobs`)
 
-`n8n/` holds a Dockerised n8n Community instance — a visual workflow editor for the
-"when this happens, do that" jobs that would otherwise be one-off scripts: a daily
-digest, a webhook that fans out to three APIs, a Slack post when a research run finds
-something.
-
-It is deliberately separate from `workflows/`. That service does the research and
-owns the durability of a run; n8n only decides *when* to start one and *where the
-result goes*, calling the backend over HTTPS like any other client.
-
-**Scheduled research needs no n8n at all.** `POST /api/jobs/research-digest` is a
-plain, guarded HTTP trigger for an external scheduler — cron-job.org, a GitHub Action,
-a laptop crontab, or n8n if you already run it:
+Deep research does not need a scheduler product. `POST /api/jobs/research-digest` is a
+plain, guarded HTTP trigger for anything that can make a request on a schedule —
+cron-job.org, a GitHub Action, a laptop crontab:
 
 ```
 POST /api/jobs/research-digest          Authorization: Bearer <SOHAM_API_KEY>
      { "topic": "...", "depth": "standard" }   x-cron-secret: <CRON_SECRET>
 → 202 { runId, state, statusUrl }        → 429 CRON_TOO_FREQUENT (per-topic interval)
+GET  /api/jobs/research-digest/:runId   → the report, with no signed-in account
 ```
 
 Two credentials on purpose: the API key is held by every client and must not, by
 itself, be enough to start paid runs on a schedule. A topic cannot be started twice
 inside `RESEARCH_CRON_MIN_INTERVAL_MINUTES` (default 60), and a retry inside one
 window carries the same idempotency key, so a cron that fires twice starts one run.
-The in-memory interval guard resets when Render spins the service down — it stops a
-misconfigured cron while the service is up, not deterministically across restarts;
-the idempotency key is what covers that gap.
+The interval guard lives in process memory and is cleared when Render spins the
+service down — it stops a misconfigured cron while the service is up, not
+deterministically across restarts; the idempotency key is what covers that gap.
 
-**n8n is its own service at its own `/workflow`** — `https://soham-n8n.onrender.com/workflow`,
-served by n8n itself (`N8N_PATH=/workflow/`). It is not part of the API server and
-nothing is proxied through it: separate host, separate login, separate failure
-domain. The backend reaches it over HTTPS when a caller asks it to —
-`POST /api/automations/:slug/run` calls n8n's production webhook, `GET
-/api/automations` reports the connection without disclosing a secret — using
-`N8N_BASE_URL=https://soham-n8n.onrender.com/workflow` (prefix included), plus
-`N8N_API_KEY` for the REST API and an optional `N8N_WEBHOOK_SECRET`. Unset
-`N8N_BASE_URL` and automations answer `503 N8N_NOT_CONFIGURED`; n8n being down is a
-different answer (`502 N8N_UNREACHABLE`).
-
-The honest limits of the free plan are in `n8n/README.md`: two always-on free web
-services exceed the 750 instance hours a month, 512 MB is below n8n's comfortable
-size, and an ephemeral filesystem means n8n's database must live in Supabase
-Postgres.
+Unset `CRON_SECRET` and the route answers `503 CRON_NOT_CONFIGURED` rather than
+existing by accident.
 
 ---
 
