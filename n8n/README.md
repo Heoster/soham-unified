@@ -116,6 +116,36 @@ are in the table above, plus:
   `N8N_ENCRYPTION_KEY`: without the first, the deploy works and then loses all its
   data on the next restart.
 
+### If the build stops at the base image: `429 Too Many Requests`
+
+```
+unexpected status from HEAD request to https://docker.n8n.io/v2/n8nio/n8n/manifests/...: 429
+```
+
+n8n's docs point at `docker.n8n.io`, which is a proxy in front of Docker Hub sharing
+**one anonymous quota across every user of the proxy** — so shared build machines
+(Render's, GitHub's, yours) get rate-limited while the image itself is fine. The
+Dockerfile therefore names the image the way Docker Hub names it, `n8nio/n8n`, which
+is the same image and the same digest, on a per-IP allowance:
+
+```dockerfile
+ARG N8N_IMAGE=n8nio/n8n
+ARG N8N_VERSION=3
+FROM ${N8N_IMAGE}:${N8N_VERSION}
+```
+
+Two things to do if it still 429s:
+
+1. **Retry the deploy.** The limit is a window, not a ban.
+2. **Bring a Docker Hub account** (free) and add it under Render → Account Settings →
+   Registry Credentials → Docker Hub, then reference it on the service. Authenticated
+   pulls get a much larger allowance than anonymous ones.
+
+The version is pinned to the major (`3`) rather than `latest` for a related reason:
+n8n moves majors — `latest` became v3 on 1 December 2026, and v3 dropped several
+nodes — and an unpinned redeploy can cross that line while nobody is watching. A
+pinned exact version is `--build-arg N8N_VERSION=3.7.4`.
+
 ### Checking the image before Render does
 
 ```bash

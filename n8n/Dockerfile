@@ -5,12 +5,33 @@
 # configuration lives in environment variables (see env.example), because the same
 # image has to run on Render, on a laptop, and on a VPS without three forks.
 #
-# PIN THE VERSION. `latest` is convenient and unrepeatable: a redeploy can move you
-# across a major version whose env vars have changed, and n8n's own upgrade notes
-# are the only warning you get. Check n8n's release page and build with
-#   docker build --build-arg N8N_VERSION=2.x.y .
-ARG N8N_VERSION=latest
-FROM docker.n8n.io/n8nio/n8n:${N8N_VERSION}
+# ── Which registry, and why this one ────────────────────────────────────────
+#
+# n8n documents `docker.n8n.io/n8nio/n8n`. That host is a *proxy in front of Docker
+# Hub* with one anonymous quota shared by everybody using it, so build machines —
+# Render's, GitHub's, anyone's — hit "429 Too Many Requests" on the manifest, which
+# is a rate limit in front of a perfectly good image. Naming the image the way Docker
+# Hub names it (`n8nio/n8n`) pulls the same bytes with a per-IP allowance and lets
+# registry mirrors recognise it:
+#
+#   docker.n8n.io/n8nio/n8n:latest  and  n8nio/n8n:latest  →  same digest
+#
+# Override N8N_IMAGE if you deliberately want a mirror.
+ARG N8N_IMAGE=n8nio/n8n
+
+# ── PIN THE VERSION ────────────────────────────────────────────────────────
+#
+# `latest` is convenient and unrepeatable: n8n moves majors (3.0 landed in late
+# 2026, and `latest` moved to it on 1 December), and a redeploy can cross that line
+# while you are asleep. `3` tracks the current stable major; pin an exact version
+# with
+#
+#   docker build --build-arg N8N_VERSION=3.7.4 .
+#
+# Anything below 3 still works and is what npm installs, but n8n 3 is Docker-only, so
+# a pinned `2.x` here is the only way to have it in a container.
+ARG N8N_VERSION=3
+FROM ${N8N_IMAGE}:${N8N_VERSION}
 
 USER root
 
