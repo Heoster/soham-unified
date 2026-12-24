@@ -12,15 +12,7 @@ import type { ChatMessage } from '@/lib/chat/types';
  * or a script replied — and how long it took — is asking to be trusted rather than
  * read, and this one can afford to say.
  */
-export function Message({
-  message,
-  streaming,
-  ink,
-}: {
-  message: ChatMessage;
-  streaming: boolean;
-  ink: boolean;
-}) {
+export function Message({ message, streaming }: { message: ChatMessage; streaming: boolean }) {
   if (message.role === 'system') {
     return (
       <div className="my-3 flex justify-center">
@@ -65,16 +57,15 @@ export function Message({
         )}
 
         {isUser ? (
-          <div className="rounded-2xl rounded-br-md border border-line bg-surface/80 px-4 py-2.5 text-[15px] leading-relaxed">
+          // Your own words are in the same hand as the reply — this is a conversation
+          // written on one page, not a form submitted to a machine.
+          <div className="rounded-2xl rounded-br-md border border-line bg-surface/80 px-4 py-2 font-ink text-[1.35rem] leading-[1.55]">
             <p className="whitespace-pre-wrap">{message.content}</p>
           </div>
         ) : (
           <>
             {message.toolCalls?.map(call => <ToolCard key={call.id} call={call} />)}
-            <InkText text={message.content} streaming={streaming} enabled={ink} />
-            {streaming && !ink && (
-              <span className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 bg-primary animate-ink-caret" />
-            )}
+            <InkText text={message.content} streaming={streaming} />
             {message.error && (
               <p className="mt-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-xs text-accent">
                 {message.error}

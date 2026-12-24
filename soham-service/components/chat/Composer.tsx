@@ -7,6 +7,10 @@ import { useEffect, useRef, useState } from 'react';
  * a bordered well, a growing textarea, and the controls that belong to the message
  * rather than to the app.
  *
+ * The textarea is set in the handwriting face too, at a slightly smaller size than a
+ * message: you are writing the thing, so it should look written — but long prompts
+ * still need to be readable while you edit them.
+ *
  * Enter sends, Shift+Enter breaks the line, and while a reply is streaming the send
  * button becomes Stop — a stream you cannot stop is a spinner with better manners.
  */
@@ -14,15 +18,11 @@ export function Composer({
   onSend,
   onStop,
   streaming,
-  ink,
-  onToggleInk,
   disabled,
 }: {
   onSend: (text: string) => void;
   onStop: () => void;
   streaming: boolean;
-  ink: boolean;
-  onToggleInk: (next: boolean) => void;
   disabled?: boolean;
 }) {
   const [value, setValue] = useState('');
@@ -60,33 +60,10 @@ export function Composer({
             rows={1}
             placeholder="Ask anything — the answer streams in, and the ink follows it."
             aria-label="Message"
-            className="max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 text-[15px] leading-relaxed outline-none placeholder:text-muted/70"
+            className="max-h-[220px] w-full resize-none bg-transparent px-4 pt-3.5 font-ink text-[1.2rem] leading-[1.55] outline-none placeholder:text-muted/70"
           />
 
           <div className="flex items-center gap-2 px-3 pb-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => onToggleInk(!ink)}
-              aria-pressed={ink}
-              title="Draw the reply by hand while it streams"
-              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition ${
-                ink
-                  ? 'border-primary/50 bg-primary/15 text-ink'
-                  : 'border-line bg-raised/60 text-muted hover:text-ink'
-              }`}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path
-                  d="M1.5 9.5c1-2.5 2-4 3-4s.5 2 1.5 2 1.5-3 2.5-3 1.5 2 2 3"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinecap="round"
-                />
-              </svg>
-              Ink
-            </button>
-
             <span className="ml-auto text-[11px] tabular-nums text-muted/70">
               {value.length > 0 ? `${value.length}` : 'Enter to send · Shift+Enter for a line'}
             </span>

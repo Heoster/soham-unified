@@ -22,7 +22,7 @@ const OPENING: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   content:
-    'Ask me anything. Replies stream in over SSE and the ink follows the text as it arrives — turn the pen off with the Ink switch if you would rather read at speed.',
+    'Ask me anything. This page is written by hand — the words you send, the reply, all of it — and replies are drawn stroke by stroke as they stream in.',
   meta: { mode: 'demo', model: 'built-in demo', ms: 0 },
 };
 
@@ -38,7 +38,6 @@ const nextId = () => `m${Date.now().toString(36)}-${(counter += 1)}`;
 export function ChatShell() {
   const [messages, setMessages] = useState<ChatMessage[]>([OPENING]);
   const [streamingId, setStreamingId] = useState<string | null>(null);
-  const [ink, setInk] = useState(true);
   const abort = useRef<AbortController | null>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
 
@@ -80,10 +79,7 @@ export function ChatShell() {
 
       try {
         for await (const event of streamChat(
-          {
-            messages: history.map(({ role, content }) => ({ role, content })),
-            ink,
-          },
+          { messages: history.map(({ role, content }) => ({ role, content })) },
           controller.signal,
         )) {
           if (event.event === 'meta') {
@@ -117,7 +113,7 @@ export function ChatShell() {
         setStreamingId(current => (current === replyId ? null : current));
       }
     },
-    [ink, messages],
+    [messages],
   );
 
   return (
@@ -152,12 +148,7 @@ export function ChatShell() {
       <div ref={scrollArea} className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
           {messages.map(message => (
-            <Message
-              key={message.id}
-              message={message}
-              streaming={message.id === streamingId}
-              ink={ink}
-            />
+            <Message key={message.id} message={message} streaming={message.id === streamingId} />
           ))}
 
           {messages.length === 1 && (
@@ -178,19 +169,12 @@ export function ChatShell() {
           <div className="h-6" />
 
           <p className="pb-8 text-center text-[10px] text-muted/60">
-            {ink ? 'Handwriting on' : 'Handwriting off'} · replies stream over SSE ·
-            messages are not stored
+            written by hand · replies stream over SSE · messages are not stored
           </p>
         </div>
       </div>
 
-      <Composer
-        onSend={text => void send(text)}
-        onStop={stop}
-        streaming={streaming}
-        ink={ink}
-        onToggleInk={setInk}
-      />
+      <Composer onSend={text => void send(text)} onStop={stop} streaming={streaming} />
     </div>
   );
 }
